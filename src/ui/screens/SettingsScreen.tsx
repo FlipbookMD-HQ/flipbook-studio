@@ -76,34 +76,6 @@ export function SettingsScreen() {
   const [saveError, setSaveError] = useState<ApiError | null>(null);
   const [saved, setSaved] = useState(false);
 
-  useEffect(() => {
-    if (!settings.data) return;
-    const llm = settings.data.llm;
-    const url = llm?.baseUrl ?? PRESETS[0].url;
-    setBaseUrl(url);
-    setPreset(presetFor(url));
-    setModel(llm?.model ?? "");
-    const saved = (llm ? llm.taskModels : settings.data.paidTaskModels) ?? {};
-    setTaskModels(
-      Object.fromEntries(AI_TASKS.map((task) => [task, encodeTaskModel(saved[task])])) as Record<
-        AiTask,
-        string
-      >,
-    );
-    setApiKey(llm?.apiKey ? API_KEY_MASK : "");
-    setKeyTouched(false);
-    if (llm) {
-      setTemperature(llm.temperature);
-      setTimeoutS(Math.round(llm.timeoutMs / 1000));
-      setRepairRounds(llm.maxRepairRounds);
-      // US-19: list the models now, so a task model the server lost is marked at once.
-      void refreshModels(url, true);
-    }
-    // Runs when saved LLM settings arrive (a provider change keeps the same llm object, so unsaved
-    // edits here survive it); refreshModels only reads values set just above.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.data?.llm]);
-
   // US-24: list each provider's chat models for the task pickers (again when providers change).
   const providerIds = (settings.data?.providers ?? []).map((provider) => provider.id).join(",");
   useEffect(() => {
@@ -141,6 +113,34 @@ export function SettingsScreen() {
       setLoadingModels(false);
     }
   };
+
+  useEffect(() => {
+    if (!settings.data) return;
+    const llm = settings.data.llm;
+    const url = llm?.baseUrl ?? PRESETS[0].url;
+    setBaseUrl(url);
+    setPreset(presetFor(url));
+    setModel(llm?.model ?? "");
+    const saved = (llm ? llm.taskModels : settings.data.paidTaskModels) ?? {};
+    setTaskModels(
+      Object.fromEntries(AI_TASKS.map((task) => [task, encodeTaskModel(saved[task])])) as Record<
+        AiTask,
+        string
+      >,
+    );
+    setApiKey(llm?.apiKey ? API_KEY_MASK : "");
+    setKeyTouched(false);
+    if (llm) {
+      setTemperature(llm.temperature);
+      setTimeoutS(Math.round(llm.timeoutMs / 1000));
+      setRepairRounds(llm.maxRepairRounds);
+      // US-19: list the models now, so a task model the server lost is marked at once.
+      void refreshModels(url, true);
+    }
+    // Runs when saved LLM settings arrive (a provider change keeps the same llm object, so unsaved
+    // edits here survive it); refreshModels only reads values set just above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.data?.llm]);
 
   const pickPreset = (id: PresetId) => {
     setPreset(id);
