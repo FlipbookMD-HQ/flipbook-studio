@@ -90,7 +90,7 @@ jobs:
         run: |
           tag="v$VERSION"
           cat > notes.md <<EOF
-          Install (Node.js 20 or newer):
+          Install (Node.js 22.12 or newer):
 
           \`\`\`sh
           npm install -g https://github.com/${GITHUB_REPOSITORY}/releases/download/$tag/flipbook-studio.tgz

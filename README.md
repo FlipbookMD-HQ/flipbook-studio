@@ -10,7 +10,7 @@ Studio is the visual editor for [Flipbook MD](https://github.com/FlipbookMD-HQ/f
 
 ## Quick start
 
-You need [Node.js](https://nodejs.org) 20 or newer. Check with `node --version`.
+You need [Node.js](https://nodejs.org) 22.12 or newer. Check with `node --version`.
 
 **1. Install Studio**
 
