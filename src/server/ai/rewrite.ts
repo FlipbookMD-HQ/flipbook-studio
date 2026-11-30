@@ -96,7 +96,7 @@ export async function runRewrite(
   };
   if (sameDraft(next, draft)) return { noChange: true };
 
-  let violations: { source: string; code: string; message: string }[] = [];
+  let violations: { source: string; code: string; message: string }[];
   try {
     const checked = await loadDeck(deck, { slideId: request.slideId, draft: next });
     violations = checked.violations.filter((violation) => violation.source === slide.source);

@@ -65,7 +65,7 @@ export interface StructuredCall<T> {
 export async function structuredCall<T>(call: StructuredCall<T>): Promise<T> {
   const log = call.log ?? (() => {});
   let messages = call.messages;
-  let raw = "";
+  let raw: string;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     if (aiDebug()) log(`ai prompt (attempt ${attempt}): ${JSON.stringify(messages)}`);
     raw = "";

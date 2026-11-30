@@ -15,6 +15,9 @@ export default tseslint.config(
     plugins: { "react-hooks": reactHooks },
     rules: {
       ...reactHooks.configs.recommended.rules,
+      // Screens copy fetched kits, drafts and settings into editable form state when they arrive.
+      // That is deliberate, so this React Compiler rule (react-hooks 7) stays off.
+      "react-hooks/set-state-in-effect": "off",
       // Rendered slide HTML belongs only in the sandboxed preview iframe (security: XSS).
       "no-restricted-syntax": [
         "error",

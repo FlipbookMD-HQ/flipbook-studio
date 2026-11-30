@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MutableRefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from "react";
 import { EditorView, basicSetup } from "codemirror";
 import { markdown } from "@codemirror/lang-markdown";
 import { css } from "@codemirror/lang-css";
@@ -55,9 +55,12 @@ export function CodeEditor({
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const latest = useRef(onChange);
-  latest.current = onChange;
   const latestFiles = useRef(onFiles);
-  latestFiles.current = onFiles;
+  // Keep the callbacks current for the editor's listeners, outside render.
+  useLayoutEffect(() => {
+    latest.current = onChange;
+    latestFiles.current = onFiles;
+  });
 
   useEffect(() => {
     const editor = new EditorView({

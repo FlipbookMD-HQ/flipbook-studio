@@ -182,7 +182,7 @@ export class ReplySplitter {
   text = "";
 
   push(chunk: string): string {
-    let out = "";
+    let out: string;
     if (this.state === "after") out = chunk;
     else if (this.state === "block") out = this.closeBlock(chunk);
     else {
