@@ -169,9 +169,10 @@ export function NewDeckDialog({ kits, onClose }: { kits: KitRef[]; onClose: () =
     >
       <form onSubmit={submit} noValidate>
         <h2 id="new-deck-title">New deck</h2>
-        <div className="mode-tabs">
+        <div className="mode-tabs" role="group" aria-label="Creation mode">
           <button
             type="button"
+            className={mode === "blank" ? "mode-tab is-active" : "mode-tab"}
             aria-pressed={mode === "blank"}
             disabled={running}
             onClick={() => setMode("blank")}
@@ -180,6 +181,8 @@ export function NewDeckDialog({ kits, onClose }: { kits: KitRef[]; onClose: () =
           </button>
           <AiAction
             task="generate"
+            className={mode === "ai" ? "mode-tab is-active" : "mode-tab"}
+            aria-pressed={mode === "ai"}
             onClick={() => setMode("ai")}
             disabled={running}
             title="Write the deck with your local model"
@@ -188,6 +191,7 @@ export function NewDeckDialog({ kits, onClose }: { kits: KitRef[]; onClose: () =
           </AiAction>
           <button
             type="button"
+            className={mode === "file" ? "mode-tab is-active" : "mode-tab"}
             aria-pressed={mode === "file"}
             disabled={running}
             onClick={() => setMode("file")}
