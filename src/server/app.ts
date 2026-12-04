@@ -9,7 +9,12 @@ import { assetMime } from "@flipbook-md/core";
 import {
   type AiTask,
   AddSlideRequestSchema,
+  AuthLoginRequestSchema,
+  AuthMePatchRequestSchema,
+  AuthSetupRequestSchema,
   CreateDeckRequestSchema,
+  CreateTeamUserRequestSchema,
+  CSRF_HEADER,
   ExportRequestSchema,
   CreateKitRequestSchema,
   KitPreviewRequestSchema,
@@ -18,9 +23,11 @@ import {
   DuplicateDeckRequestSchema,
   LlmModelsRequestSchema,
   LlmTestRequestSchema,
+  SESSION_COOKIE,
   SettingsPatchSchema,
   CreateProviderRequestSchema,
   UpdateProviderRequestSchema,
+  UpdateTeamUserRequestSchema,
   RewriteRequestSchema,
   GenerateDeckRequestSchema,
   ImportDeckRequestSchema,
@@ -45,14 +52,24 @@ import {
   SaveVersionRequestSchema,
   VersionsQuerySchema,
   type ApiError,
+  type TeamUserView,
 } from "../shared/api.js";
 import { deckAssets, deleteAsset, uploadAsset } from "./assets.js";
 import { StudioError } from "./errors.js";
 import { DeckJournal } from "./journal.js";
-import { checkApiRequest, checkHost } from "./guard.js";
+import {
+  checkApiRequest,
+  checkHost,
+  checkOriginAndFetchSite,
+  isHttpsRequest,
+  readCookie,
+  tokenMatches,
+} from "./guard.js";
+import { LoginRateLimiter } from "./auth/rate-limit.js";
+import { AuthStore, SESSION_TTL_MS, type AuthSession } from "./auth/store.js";
 import { coreExports, exportsInfo, startExport, type ExportServices } from "./exports.js";
 import { JobRegistry } from "./jobs.js";
-import { SettingsStore, configDir, maskSettings } from "./settings.js";
+import { SettingsStore, configDir, maskSettings, redactSettingsForMember } from "./settings.js";
 import { defaultProviderFactory, listModels, testConnection, type ProviderFactory } from "./llm/routes.js";
 import { scrubKeys } from "./llm/keys.js";
 import { addProvider, removeProvider, updateProvider } from "./providers.js";
@@ -156,9 +173,23 @@ export interface AppOptions {
   llmProvider?: ProviderFactory;
   /** US-23: how git runs (default: the git on PATH, with Studio's environment). */
   git?: GitRunner;
+  /** US-22: authentication mode ("solo" by default; "team" when launched with --team). */
+  mode?: "solo" | "team";
+  /** US-22: bound host address when in team mode. */
+  host?: string;
+  /** US-22: team auth store (required in team mode). */
+  authStore?: AuthStore;
+  /** US-22: test seam for login rate limiting. */
+  rateLimiter?: LoginRateLimiter;
 }
 
-export type Env = { Variables: { requestId: string } };
+export type Env = {
+  Variables: {
+    requestId: string;
+    authUser?: TeamUserView;
+    authSession?: AuthSession;
+  };
+};
 
 function sendError(c: Context<Env>, error: StudioError, scrub?: (text: string) => string) {
   // US-21: a stored key never leaves in an error; the scrubber replaces it with its hint.
@@ -239,6 +270,50 @@ export function createApp(options: AppOptions) {
   const configuredLlm = async (task: AiTask) =>
     resolveTaskLlm((await settingsStore).current(), task, llmProvider, usageMeter);
 
+  const mode = options.mode ?? "solo";
+  const rateLimiter = options.rateLimiter ?? new LoginRateLimiter();
+  const authStorePromise =
+    mode === "team"
+      ? options.authStore
+        ? Promise.resolve(options.authStore)
+        : AuthStore.open(configDir())
+      : null;
+
+  const setSessionCookie = (
+    c: Context<Env>,
+    token: string,
+    maxAgeSeconds = Math.floor(SESSION_TTL_MS / 1000),
+  ) => {
+    const secure = isHttpsRequest(c.req.url, c.req.raw.headers) ? "; Secure" : "";
+    c.header(
+      "Set-Cookie",
+      `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}${secure}`,
+    );
+  };
+
+  const authenticateTeamRequest = async (c: Context<Env>, requireSession: boolean) => {
+    const store = await authStorePromise!;
+    const rawToken = readCookie(c.req.raw.headers, SESSION_COOKIE);
+    const auth = await store.authenticate(rawToken);
+    if (!auth) {
+      if (!requireSession) return null;
+      if (store.isSetupRequired()) {
+        throw new StudioError(409, "AUTH_SETUP_REQUIRED", "Create an Admin account first.");
+      }
+      throw new StudioError(401, "AUTH_REQUIRED", "Sign in to continue.");
+    }
+    c.set("authUser", auth.user);
+    c.set("authSession", auth.session);
+    return auth;
+  };
+
+  const requireAdmin = async (c: Context<Env>, next: () => Promise<void>) => {
+    if (mode === "team" && c.get("authUser")?.role !== "admin") {
+      throw new StudioError(403, "FORBIDDEN", "Only an Admin can change team users or AI providers.");
+    }
+    await next();
+  };
+
   app.use("*", async (c, next) => {
     const requestId = crypto.randomBytes(4).toString("hex");
     c.set("requestId", requestId);
@@ -252,14 +327,15 @@ export function createApp(options: AppOptions) {
     );
   });
 
-  // Every route checks Host (DNS rebinding). /api also needs Origin, Sec-Fetch-Site and the token.
+  // Every route checks Host (DNS rebinding). /api also needs Origin, Sec-Fetch-Site and auth.
   app.use("*", async (c, next) => {
-    checkHost(c.req.raw.headers, options.port());
+    checkHost(c.req.raw.headers, options.port(), options.host, mode);
     await next();
   });
 
-  // Deck files for preview iframes: Host-checked, GET only, no token (iframes cannot send headers).
+  // Deck files for preview iframes: Host-checked, GET only, no token in solo (cookie-checked in team).
   app.get("/api/decks/:id/files/*", async (c) => {
+    if (mode === "team") await authenticateTeamRequest(c, true);
     const prefix = `/api/decks/${c.req.param("id")}/files/`;
     const raw = new URL(c.req.url).pathname.slice(prefix.length);
     let relative: string;
@@ -299,9 +375,10 @@ export function createApp(options: AppOptions) {
   });
 
   // US-27: a past version's files, for version previews (D39). Like deck files: Host-checked,
-  // GET only, no token; path-guarded inside the version copy.
+  // GET only, no token in solo (cookie-checked in team); path-guarded inside the version copy.
   const versionCopies = new VersionCopies(options.workspace, git);
   app.get("/api/decks/:id/versions/:sha/files/*", async (c) => {
+    if (mode === "team") await authenticateTeamRequest(c, true);
     const { sha } = RestoreParamsSchema.parse({ sha: c.req.param("sha") });
     const prefix = `/api/decks/${c.req.param("id")}/versions/${c.req.param("sha")}/files/`;
     const raw = new URL(c.req.url).pathname.slice(prefix.length);
@@ -328,7 +405,30 @@ export function createApp(options: AppOptions) {
 
   const api = new Hono<Env>();
   api.use("*", async (c, next) => {
-    checkApiRequest(c.req.raw.headers, options.port(), options.token);
+    if (mode === "solo") {
+      checkApiRequest(c.req.raw.headers, options.port(), options.token);
+      await next();
+      return;
+    }
+    checkOriginAndFetchSite(c.req.raw.headers, true);
+    const pathname = new URL(c.req.url).pathname;
+    const isPublicAuth =
+      (c.req.method === "GET" && pathname === "/api/auth/session") ||
+      (c.req.method === "POST" && (pathname === "/api/auth/setup" || pathname === "/api/auth/login"));
+    if (isPublicAuth) {
+      await authenticateTeamRequest(c, false);
+      await next();
+      return;
+    }
+    const auth = await authenticateTeamRequest(c, true);
+    const mutating =
+      c.req.method === "POST" ||
+      c.req.method === "PUT" ||
+      c.req.method === "PATCH" ||
+      c.req.method === "DELETE";
+    if (mutating && !tokenMatches(auth!.session.csrfToken, c.req.header(CSRF_HEADER))) {
+      throw new StudioError(403, "CSRF_INVALID", "Missing or invalid CSRF token.");
+    }
     await next();
   });
   const smallBodies = bodyLimit({
@@ -573,7 +673,7 @@ export function createApp(options: AppOptions) {
     c.json(
       await duplicateWorkspaceDeck(
         options.workspace,
-        c.req.param("id"),
+        c.req.param("id")!,
         DuplicateDeckRequestSchema.parse(await jsonBody(c)),
       ),
       201,
@@ -594,30 +694,118 @@ export function createApp(options: AppOptions) {
     });
     return c.json(await getKit(options.workspace, kind, c.req.param("name"), scope, deckId));
   });
+  // US-22: team authentication and user management.
+  api.get("/auth/session", async (c) => {
+    if (mode === "solo") {
+      return c.json({ mode: "solo", setupRequired: false, user: null, csrfToken: null });
+    }
+    const store = await authStorePromise!;
+    return c.json({
+      mode: "team",
+      setupRequired: store.isSetupRequired(),
+      user: c.get("authUser") ?? null,
+      csrfToken: c.get("authSession")?.csrfToken ?? null,
+    });
+  });
+  api.post("/auth/setup", async (c) => {
+    if (mode !== "team") throw new StudioError(404, "NOT_FOUND", "Team mode is not enabled.");
+    const store = await authStorePromise!;
+    const body = AuthSetupRequestSchema.parse(await jsonBody(c));
+    const result = await store.setupAdmin(body);
+    setSessionCookie(c, result.sessionToken);
+    return c.json({ user: result.user, csrfToken: result.csrfToken }, 201);
+  });
+  api.post("/auth/login", async (c) => {
+    if (mode !== "team") throw new StudioError(404, "NOT_FOUND", "Team mode is not enabled.");
+    const store = await authStorePromise!;
+    const body = AuthLoginRequestSchema.parse(await jsonBody(c));
+    if (store.isSetupRequired()) {
+      throw new StudioError(409, "AUTH_SETUP_REQUIRED", "Create an Admin account first.");
+    }
+    const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1";
+    const limit = rateLimiter.check(ip, body.username);
+    if (!limit.allowed) {
+      throw new StudioError(
+        429,
+        "AUTH_RATE_LIMITED",
+        `Too many sign-in attempts. Try again in ${limit.retryAfterSeconds}s.`,
+        { details: { retryAfterSeconds: limit.retryAfterSeconds } },
+      );
+    }
+    try {
+      const result = await store.login(body.username, body.password);
+      rateLimiter.clear(ip, body.username);
+      setSessionCookie(c, result.sessionToken);
+      return c.json({ user: result.user, csrfToken: result.csrfToken });
+    } catch (error) {
+      if (error instanceof StudioError && error.code === "AUTH_INVALID_CREDENTIALS") {
+        rateLimiter.recordFailure(ip, body.username);
+      }
+      throw error;
+    }
+  });
+  api.post("/auth/logout", async (c) => {
+    if (mode !== "team") throw new StudioError(404, "NOT_FOUND", "Team mode is not enabled.");
+    const store = await authStorePromise!;
+    await store.logout(readCookie(c.req.raw.headers, SESSION_COOKIE));
+    setSessionCookie(c, "", 0);
+    return c.body(null, 204);
+  });
+  api.patch("/auth/me", async (c) => {
+    if (mode !== "team") throw new StudioError(404, "NOT_FOUND", "Team mode is not enabled.");
+    const store = await authStorePromise!;
+    const body = AuthMePatchRequestSchema.parse(await jsonBody(c));
+    const user = await store.updateSelf(c.get("authUser")!.id, body, c.get("authSession")!.id);
+    return c.json({ user });
+  });
+  api.get("/team/users", requireAdmin, async (c) => {
+    if (mode !== "team") throw new StudioError(404, "NOT_FOUND", "Team mode is not enabled.");
+    const store = await authStorePromise!;
+    return c.json({ users: store.listUsers() });
+  });
+  api.post("/team/users", requireAdmin, async (c) => {
+    if (mode !== "team") throw new StudioError(404, "NOT_FOUND", "Team mode is not enabled.");
+    const store = await authStorePromise!;
+    const body = CreateTeamUserRequestSchema.parse(await jsonBody(c));
+    return c.json({ user: await store.createUser(body) }, 201);
+  });
+  api.patch("/team/users/:userId", requireAdmin, async (c) => {
+    if (mode !== "team") throw new StudioError(404, "NOT_FOUND", "Team mode is not enabled.");
+    const store = await authStorePromise!;
+    const body = UpdateTeamUserRequestSchema.parse(await jsonBody(c));
+    return c.json({ user: await store.updateUser(c.req.param("userId")!, body) });
+  });
+
   // US-11: settings and the local LLM.
-  api.get("/settings", async (c) => c.json(maskSettings((await settingsStore).current())));
-  api.put("/settings", async (c) => {
+  api.get("/settings", async (c) => {
+    const current = (await settingsStore).current();
+    if (mode === "team" && c.get("authUser")?.role === "member") {
+      return c.json(redactSettingsForMember(current));
+    }
+    return c.json(maskSettings(current));
+  });
+  api.put("/settings", requireAdmin, async (c) => {
     const patch = SettingsPatchSchema.parse(await jsonBody(c));
     return c.json(maskSettings(await (await settingsStore).update(patch)));
   });
   // US-21: paid providers. Responses carry the key only as a hint; task models are never touched.
-  api.post("/providers", async (c) =>
+  api.post("/providers", requireAdmin, async (c) =>
     c.json(await addProvider(await settingsStore, CreateProviderRequestSchema.parse(await jsonBody(c))), 201),
   );
-  api.patch("/providers/:id", async (c) =>
+  api.patch("/providers/:id", requireAdmin, async (c) =>
     c.json(
       await updateProvider(
         await settingsStore,
-        c.req.param("id"),
+        c.req.param("id")!,
         UpdateProviderRequestSchema.parse(await jsonBody(c)),
       ),
     ),
   );
-  api.delete("/providers/:id", async (c) => {
-    await removeProvider(await settingsStore, c.req.param("id"));
+  api.delete("/providers/:id", requireAdmin, async (c) => {
+    await removeProvider(await settingsStore, c.req.param("id")!);
     return c.body(null, 204);
   });
-  api.post("/llm/models", async (c) =>
+  api.post("/llm/models", requireAdmin, async (c) =>
     c.json(
       await listModels(
         LlmModelsRequestSchema.parse(await jsonBody(c)),
@@ -627,7 +815,7 @@ export function createApp(options: AppOptions) {
       ),
     ),
   );
-  api.post("/llm/test", async (c) =>
+  api.post("/llm/test", requireAdmin, async (c) =>
     c.json(
       await testConnection(
         LlmTestRequestSchema.parse(await jsonBody(c)),
@@ -839,11 +1027,11 @@ export function createApp(options: AppOptions) {
         },
       });
     }
-    // Client-side routes all get the UI shell, with this launch's token in a meta tag.
+    // Client-side routes all get the UI shell, with this launch's token in a meta tag (solo only).
     const shell = await fs.readFile(path.join(options.uiDir, "index.html"), "utf8");
     c.header("Content-Security-Policy", UI_CSP);
     c.header("Cache-Control", "no-store");
-    return c.html(shell.replace(TOKEN_PLACEHOLDER, options.token));
+    return c.html(shell.replace(TOKEN_PLACEHOLDER, mode === "team" ? "" : options.token));
   });
 
   app.onError(errorHandler(log, scrub));
