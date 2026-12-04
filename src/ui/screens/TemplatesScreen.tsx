@@ -10,7 +10,39 @@ export const templatePath = (scope: "library" | "deck", name: string, deckId?: s
     ? `/kits/templates/deck/${deckId}/${encodeURIComponent(name)}`
     : `/kits/templates/library/${encodeURIComponent(name)}`;
 
-/** Kits → Templates: library templates, each folder deck's templates.yml, and the built-ins. */
+interface Placement {
+  column?: number;
+  row?: number;
+  width?: number;
+  height?: number;
+}
+
+const BUILTIN_PLACEMENTS: Record<string, Placement> = {
+  flow: { column: 1, row: 1, width: 3, height: 3 },
+  cover: { column: 2, row: 2, width: 1, height: 1 },
+  summary: { column: 2, row: 2, width: 2, height: 2 },
+};
+
+function MiniGrid({ placement }: { placement?: Placement }) {
+  const c = placement?.column ?? 1;
+  const r = placement?.row ?? 1;
+  const w = placement?.width ?? 3;
+  const h = placement?.height ?? 3;
+  const cells = [];
+  for (let row = 1; row <= 3; row++) {
+    for (let col = 1; col <= 3; col++) {
+      const active = col >= c && col < c + w && row >= r && row < r + h;
+      cells.push(<span key={`${row}-${col}`} className={active ? "mini-cell active" : "mini-cell"} />);
+    }
+  }
+  return (
+    <div className="mini-grid" aria-hidden="true">
+      {cells}
+    </div>
+  );
+}
+
+/** Kits → Templates: Canva-style gallery of library, deck and built-in templates. */
 export function TemplatesScreen() {
   const workspace = useQuery({ queryKey: ["workspace"], queryFn: getWorkspace });
   const decks = (workspace.data?.decks ?? []).filter((deck) => deck.deckKits.includes("template"));
@@ -46,51 +78,99 @@ export function TemplatesScreen() {
         </>
       }
     >
-      <h1>Templates</h1>
-      <p className="muted">
-        A template places a slide's content on a 3×3 grid. Slides pick one with{" "}
-        <code>&lt;!-- template: name --&gt;</code>.
-      </p>
-      <h2>Library</h2>
-      {library.length ? (
-        <ul className="kit-list">
-          {library.map((template) => (
-            <li key={template.name}>
-              <Link to={templatePath("library", template.name)}>{template.name}</Link>{" "}
-              <span className="badge">Library</span>
-              <DuplicateKitButton kind="template" name={template.name} scope="library" />
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p>No library templates yet.</p>
-      )}
+      <header className="canva-page-head">
+        <div>
+          <h1>Templates</h1>
+          <p className="muted">
+            A template places a slide's content on a 3×3 grid. Slides pick one with{" "}
+            <code>&lt;!-- template: name --&gt;</code>.
+          </p>
+        </div>
+      </header>
+
+      <section className="kit-section">
+        <h2 className="section-heading">Library</h2>
+        {library.length ? (
+          <ul className="kit-gallery">
+            {library.map((template) => (
+              <li key={template.name} className="kit-card">
+                <Link to={templatePath("library", template.name)} className="kit-card-preview grid-preview">
+                  <MiniGrid placement={{ column: 1, row: 1, width: 2, height: 2 }} />
+                </Link>
+                <div className="kit-card-body">
+                  <div className="kit-card-top">
+                    <Link to={templatePath("library", template.name)} className="kit-card-title">
+                      {template.name}
+                    </Link>
+                    <span className="badge badge-library">Library</span>
+                  </div>
+                  <div className="kit-card-actions">
+                    <Link to={templatePath("library", template.name)} className="card-open">
+                      Open
+                    </Link>
+                    <DuplicateKitButton kind="template" name={template.name} scope="library" />
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">No library templates yet.</p>
+        )}
+      </section>
+
       {decks.map((deck, index) => {
-        const parsed = deckKits[index]?.data?.parsed as Record<string, unknown> | undefined;
+        const parsed = deckKits[index]?.data?.parsed as Record<string, Placement> | undefined;
         return (
-          <section key={deck.id}>
-            <h2>
+          <section key={deck.id} className="kit-section">
+            <h2 className="section-heading">
               {deck.title} <span className="muted">templates.yml</span>
             </h2>
-            <ul className="kit-list">
-              {Object.keys(parsed ?? {}).map((name) => (
-                <li key={name}>
-                  <Link to={templatePath("deck", name, deck.id)}>{name}</Link>{" "}
-                  <span className="badge">Deck</span>
+            <ul className="kit-gallery">
+              {Object.entries(parsed ?? {}).map(([name, placement]) => (
+                <li key={name} className="kit-card">
+                  <Link to={templatePath("deck", name, deck.id)} className="kit-card-preview grid-preview">
+                    <MiniGrid placement={placement} />
+                  </Link>
+                  <div className="kit-card-body">
+                    <div className="kit-card-top">
+                      <Link to={templatePath("deck", name, deck.id)} className="kit-card-title">
+                        {name}
+                      </Link>
+                      <span className="badge badge-deck">Deck</span>
+                    </div>
+                    <div className="kit-card-actions">
+                      <Link to={templatePath("deck", name, deck.id)} className="card-open">
+                        Open
+                      </Link>
+                    </div>
+                  </div>
                 </li>
               ))}
             </ul>
           </section>
         );
       })}
-      <h2>Built-in</h2>
-      <ul className="kit-list">
-        {builtIn.map((template) => (
-          <li key={template.name}>
-            {template.name} <span className="badge badge-built-in">Built-in</span>
-          </li>
-        ))}
-      </ul>
+
+      <section className="kit-section">
+        <h2 className="section-heading">Built-in</h2>
+        <ul className="kit-gallery">
+          {builtIn.map((template) => (
+            <li key={template.name} className="kit-card">
+              <div className="kit-card-preview grid-preview">
+                <MiniGrid placement={BUILTIN_PLACEMENTS[template.name]} />
+              </div>
+              <div className="kit-card-body">
+                <div className="kit-card-top">
+                  <span className="kit-card-title">{template.name}</span>
+                  <span className="badge badge-built-in">Built-in</span>
+                </div>
+                <p className="meta">Reserved built-in grid placement</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
     </Shell>
   );
 }

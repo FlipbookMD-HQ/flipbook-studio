@@ -58,8 +58,9 @@ export function loadError(error: unknown, relative: string): ApiError {
 }
 
 export async function summarize(deck: DeckEntry): Promise<DeckSummary> {
+  const id = encodeDeckId(deck.relative);
   const base = {
-    id: encodeDeckId(deck.relative),
+    id,
     path: deck.relative,
     kind: deck.kind,
     deckKits: await deckKits(deck),
@@ -72,6 +73,7 @@ export async function summarize(deck: DeckEntry): Promise<DeckSummary> {
       title: presentation.title,
       slideCount: presentation.slides.length,
       group: presentation.group ?? null,
+      coverPreviewUrl: presentation.slides.length > 0 ? `/api/decks/${id}/cover-preview` : null,
       error: null,
     };
   } catch (error) {
@@ -80,6 +82,7 @@ export async function summarize(deck: DeckEntry): Promise<DeckSummary> {
       title: deck.relative,
       slideCount: 0,
       group: null,
+      coverPreviewUrl: null,
       error: loadError(error, deck.relative),
     };
   }

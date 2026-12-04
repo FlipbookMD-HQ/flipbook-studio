@@ -100,6 +100,8 @@ export const DeckSummarySchema = z.object({
   group: z.string().nullable(),
   /** Deck-scope kit files a folder deck has (presentation.css, templates.yml, blueprint.yml). */
   deckKits: z.array(z.enum(["theme", "template", "blueprint"])),
+  /** Lazy slide-1 preview route for valid decks; null when the deck fails to load. */
+  coverPreviewUrl: z.string().nullable(),
   error: ApiErrorSchema.nullable(),
 });
 export type DeckSummary = z.infer<typeof DeckSummarySchema>;

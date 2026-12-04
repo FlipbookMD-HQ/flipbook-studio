@@ -3,11 +3,35 @@ import { expect, test } from "@playwright/test";
 const WORKSPACE = "http://127.0.0.1:4391/";
 const EMPTY = "http://127.0.0.1:4392/";
 
-test("lists every deck in the workspace and names a broken one", async ({ page }) => {
+test("renders Studio shell navigation without horizontal overflow at 1024px", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto(WORKSPACE);
+  const nav = page.getByRole("navigation", { name: "Primary navigation" });
+  for (const label of ["Decks", "Themes", "Templates", "Blueprints", "Media kits", "Settings"]) {
+    await expect(nav.getByRole("link", { name: label })).toBeVisible();
+  }
+  await expect(nav.getByRole("link", { name: "Decks" })).toHaveClass(/active/);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  );
+  expect(overflow).toBe(false);
+});
+
+test("lists every deck in the workspace with lazy cover previews and names a broken one", async ({
+  page,
+}) => {
   await page.goto(WORKSPACE);
   const cards = page.getByTestId("deck-card");
   await expect(cards).toHaveCount(3);
-  await expect(page.getByRole("link", { name: /Brief a Decision/ })).toBeVisible();
+  const briefCard = cards.filter({ hasText: "Brief a Decision" });
+  await expect(briefCard.getByRole("link", { name: /Brief a Decision/ })).toBeVisible();
+  await expect(briefCard.getByRole("link", { name: "Open", exact: true })).toBeVisible();
+  await expect(briefCard.getByRole("button", { name: "Duplicate" })).toBeVisible();
+
+  const coverFrame = briefCard.locator(".cover-frame iframe");
+  await expect(coverFrame).toHaveAttribute("sandbox", "");
+  await expect(coverFrame).toHaveAttribute("src", /\/api\/decks\/.+\/cover-preview$/);
+
   await expect(page.getByRole("link", { name: /system-design\.slide\.md/ })).toBeVisible();
   const broken = cards.filter({ hasText: "broken-deck" });
   await expect(broken.getByRole("alert")).toContainText("broken-deck");
