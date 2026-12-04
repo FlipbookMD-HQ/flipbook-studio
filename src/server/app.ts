@@ -82,6 +82,7 @@ import {
   structureResult,
 } from "./decks.js";
 import { resolveInside } from "./paths.js";
+import { CoverPreviewCache, renderCoverPreview } from "./cover-preview.js";
 import { scanWorkspace } from "./workspace.js";
 import { importSource } from "./import.js";
 import { SourceStore } from "./sources.js";
@@ -114,6 +115,8 @@ export const UI_CSP =
   "font-src 'self' data: https: http:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 export const FILE_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox";
+export const COVER_PREVIEW_CSP =
+  "default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; font-src 'self' data: https: http:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox";
 
 /** US-27: a version preview opened on its own gets the UI's CSP plus the preview iframe's sandbox. */
 export const VERSION_PREVIEW_CSP = `${UI_CSP}; sandbox`;
@@ -278,6 +281,21 @@ export function createApp(options: AppOptions) {
   });
   app.on(["POST", "PUT", "PATCH", "DELETE"], "/api/decks/:id/files/*", () => {
     throw new StudioError(403, "FORBIDDEN_ORIGIN", "Preview files are read-only.");
+  });
+
+  // US-30 (1.1.1): sandboxed slide-1 cover preview for workspace cards, Host-checked and LRU-cached.
+  const coverPreviews = new CoverPreviewCache(100);
+  app.get("/api/decks/:id/cover-preview", async (c) => {
+    const { html, hit } = await renderCoverPreview(options.workspace, c.req.param("id"), coverPreviews);
+    return c.body(html, 200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": COVER_PREVIEW_CSP,
+      "Cache-Control": "no-store",
+      "X-Cover-Cache": hit ? "HIT" : "MISS",
+    });
+  });
+  app.on(["POST", "PUT", "PATCH", "DELETE"], "/api/decks/:id/cover-preview", () => {
+    throw new StudioError(403, "FORBIDDEN_ORIGIN", "Cover previews are read-only.");
   });
 
   // US-27: a past version's files, for version previews (D39). Like deck files: Host-checked,

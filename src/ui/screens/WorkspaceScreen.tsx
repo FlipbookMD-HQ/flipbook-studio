@@ -1,29 +1,56 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { ApiRequestError, getDeck, getWorkspace } from "../api";
+import { ApiRequestError, getWorkspace } from "../api";
 import type { DeckSummary } from "../../shared/api";
 import { ErrorNotice, Shell } from "./Shell";
 import { NewDeckDialog } from "./NewDeckDialog";
 import { DuplicateDeckButton } from "./Duplicate";
 
-/** The deck's first slide, rendered in a sandboxed frame (same cache as the deck screen). */
-function CoverPreview({ deck }: { deck: DeckSummary }) {
-  const detail = useQuery({
-    queryKey: ["deck", deck.id],
-    queryFn: () => getDeck(deck.id),
-    staleTime: 30_000,
-  });
-  const first = detail.data?.slides[0];
-  if (!first) return <span className="deck-cover-title">{deck.title}</span>;
+/** Lazily mounts a sandboxed slide-1 cover iframe only when scrolled near the viewport. */
+export function CoverPreview({ deck }: { deck: DeckSummary }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
+
+  useEffect(() => {
+    if (visible || !deck.coverPreviewUrl) return;
+    const node = containerRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [visible, deck.coverPreviewUrl]);
+
+  if (!deck.coverPreviewUrl) return <span className="deck-cover-title">{deck.title}</span>;
   return (
-    <div className="cover-frame" aria-hidden="true">
-      <iframe title={`${deck.title} cover`} sandbox="" srcDoc={first.html} loading="lazy" tabIndex={-1} />
+    <div ref={containerRef} className="cover-frame" aria-hidden="true">
+      {visible ? (
+        <iframe
+          title={`${deck.title} cover`}
+          sandbox=""
+          src={deck.coverPreviewUrl}
+          loading="lazy"
+          tabIndex={-1}
+        />
+      ) : (
+        <span className="deck-cover-placeholder">{deck.title}</span>
+      )}
     </div>
   );
 }
 
-function DeckCard({ deck }: { deck: DeckSummary }) {
+export function DeckCard({ deck }: { deck: DeckSummary }) {
   if (deck.error) {
     return (
       <li className="deck-card broken" data-testid="deck-card">
@@ -32,7 +59,7 @@ function DeckCard({ deck }: { deck: DeckSummary }) {
         </div>
         <div className="deck-body">
           <h2>{deck.path}</h2>
-          <p className="meta">Could not load this deck</p>
+          <p className="meta">Could not load this deck. Fix the file on disk and refresh.</p>
           <ErrorNotice error={deck.error} />
         </div>
       </li>
@@ -40,9 +67,9 @@ function DeckCard({ deck }: { deck: DeckSummary }) {
   }
   return (
     <li className="deck-card" data-testid="deck-card">
-      <Link to={`/decks/${deck.id}`}>
+      <Link to={`/decks/${deck.id}`} className="deck-card-link">
         <div className="deck-cover">
-          <span className="tag mono">
+          <span className="deck-slide-pill">
             {deck.slideCount} {deck.slideCount === 1 ? "slide" : "slides"}
           </span>
           <CoverPreview deck={deck} />
@@ -50,11 +77,11 @@ function DeckCard({ deck }: { deck: DeckSummary }) {
         <div className="deck-body">
           <h2>{deck.title}</h2>
           <p className="meta">
-            {deck.slideCount} {deck.slideCount === 1 ? "slide" : "slides"} · {deck.path}
+            {deck.kind === "folder" ? "Folder deck" : "Single file"}
             {deck.group ? ` · ${deck.group}` : ""}
           </p>
           <div className="tags">
-            <span className="tag">{deck.kind === "folder" ? "Folder deck" : "*.slide.md"}</span>
+            <span className="tag">{deck.path}</span>
             {deck.group ? <span className="tag accent">{deck.group}</span> : null}
             {deck.deckKits.map((kit) => (
               <span key={kit} className="tag ok">
@@ -64,8 +91,43 @@ function DeckCard({ deck }: { deck: DeckSummary }) {
           </div>
         </div>
       </Link>
-      <DuplicateDeckButton deckId={deck.id} className="link card-action" />
+      <div className="deck-card-actions">
+        <Link to={`/decks/${deck.id}`} className="card-open">
+          Open
+        </Link>
+        <DuplicateDeckButton deckId={deck.id} className="link card-action" />
+      </div>
     </li>
+  );
+}
+
+export function WorkspaceEmptyState({ root, onCreate }: { root: string; onCreate: () => void }) {
+  return (
+    <section className="empty empty-hero" data-testid="empty-state">
+      <div className="empty-icon" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="44" height="44">
+          <rect
+            x="6"
+            y="10"
+            width="36"
+            height="28"
+            rx="4"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+          />
+          <path d="M16 20h16M16 27h10" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+        </svg>
+      </div>
+      <h2>No decks in this folder yet</h2>
+      <p>
+        Studio lists <code>*.slide.md</code> files and folders with a <code>presentation.yml</code> in{" "}
+        <code>{root}</code>.
+      </p>
+      <button type="button" className="primary" onClick={onCreate}>
+        New deck
+      </button>
+    </section>
   );
 }
 
@@ -104,105 +166,77 @@ export function WorkspaceScreen() {
 
   return (
     <Shell
-      crumb={<span className="mono">{root}</span>}
-      status={
-        <span>
-          {decks.length} decks · {totalSlides} slides
-        </span>
-      }
-    >
-      <div className="hub-bar">
-        <span className="chip mono">{root}</span>
-        <span className="spacer" />
+      actions={
         <button type="button" className="primary" onClick={() => setCreating(true)}>
           + New deck
         </button>
-      </div>
-      {decks.length === 0 ? (
-        <section className="empty" data-testid="empty-state">
-          <h2>No decks in this folder yet</h2>
+      }
+    >
+      <section className="canva-hero">
+        <div className="canva-hero-copy">
+          <h1>What will you present today?</h1>
           <p>
-            Studio lists <code>*.slide.md</code> files and folders with a <code>presentation.yml</code> at the
-            top of {root}.
+            Design, edit, and export Markdown decks in one visual studio — {decks.length}{" "}
+            {decks.length === 1 ? "deck" : "decks"} ({totalSlides} slides) ready in your workspace.
           </p>
-          <button type="button" className="primary" onClick={() => setCreating(true)}>
-            New deck
+        </div>
+        <div className="canva-hero-actions">
+          <button type="button" className="hero-cta" onClick={() => setCreating(true)}>
+            + Create a deck
           </button>
-        </section>
-      ) : (
-        <>
-          <div className="hub-filters">
-            <input
-              type="search"
-              className="search"
-              placeholder="Search decks, paths or kits…"
-              aria-label="Search decks"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            <span className="inline-select">
-              <span aria-hidden="true">Sort by</span>
-              <select aria-label="Sort decks" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
-                <option value="title">Title</option>
-                <option value="slides">Slide count</option>
-                <option value="path">Path</option>
-              </select>
-            </span>
-          </div>
-          <div className="section-head">
-            <h1>Decks</h1>
-            <span className="chip mono">{decks.length} in workspace</span>
-            <span className="spacer" />
-            <span className="legend mono">
-              <i className="dot" /> {decks.length - broken} loaded
-              {broken ? (
-                <>
-                  {" "}
-                  <i className="dot danger" /> {broken} with errors
-                </>
-              ) : null}
-            </span>
-          </div>
-          <ul className="deck-grid">
-            {shown.map((deck) => (
-              <DeckCard key={deck.id} deck={deck} />
-            ))}
-          </ul>
-        </>
-      )}
-      <section className="hub-panels">
-        <div className="panel-card">
-          <h3>Workspace footprint</h3>
-          <dl className="kv mono">
-            <dt>Decks</dt>
-            <dd>{decks.length}</dd>
-            <dt>Slides</dt>
-            <dd>{totalSlides}</dd>
-          </dl>
-        </div>
-        <div className="panel-card">
-          <h3>Library kits</h3>
-          <dl className="kv mono">
-            <dt>Themes</dt>
-            <dd>{library.themes.length}</dd>
-            <dt>Templates</dt>
-            <dd>{library.templates.length}</dd>
-            <dt>Blueprints</dt>
-            <dd>{library.blueprints.length}</dd>
-            <dt>Groups</dt>
-            <dd>{library.groups.length}</dd>
-          </dl>
-        </div>
-        <div className="panel-card">
-          <h3>
-            AI engine{" "}
-            <Link to="/settings" className="muted small">
-              Settings →
-            </Link>
-          </h3>
-          <p className="muted">Configure the local model used for drafting and rewriting in Settings.</p>
         </div>
       </section>
+
+      {decks.length === 0 ? (
+        <WorkspaceEmptyState root={root} onCreate={() => setCreating(true)} />
+      ) : (
+        <>
+          <div className="canva-toolbar">
+            <h2 className="section-heading">Your decks</h2>
+            <div className="hub-filters">
+              <input
+                type="search"
+                className="search"
+                placeholder="Search decks, paths or kits…"
+                aria-label="Search decks"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <span className="inline-select">
+                <span aria-hidden="true">Sort</span>
+                <select
+                  aria-label="Sort decks"
+                  value={sort}
+                  onChange={(e) => setSort(e.target.value as Sort)}
+                >
+                  <option value="title">Title</option>
+                  <option value="slides">Slide count</option>
+                  <option value="path">File path</option>
+                </select>
+              </span>
+            </div>
+          </div>
+          {broken ? (
+            <p className="muted" style={{ marginBottom: 14 }}>
+              {broken} {broken === 1 ? "deck" : "decks"} could not be loaded.
+            </p>
+          ) : null}
+          {shown.length === 0 ? (
+            <section className="empty">
+              <h2>No decks match "{query}"</h2>
+              <button type="button" onClick={() => setQuery("")}>
+                Clear search
+              </button>
+            </section>
+          ) : (
+            <ul className="deck-grid">
+              {shown.map((deck) => (
+                <DeckCard key={deck.id} deck={deck} />
+              ))}
+            </ul>
+          )}
+        </>
+      )}
       {creating ? <NewDeckDialog kits={library.groups} onClose={() => setCreating(false)} /> : null}
     </Shell>
   );
