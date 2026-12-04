@@ -13,6 +13,8 @@ import {
   type Provider,
   type ProviderView,
   type SettingsView,
+  type MemberSettingsView,
+  type MemberTaskAvailability,
 } from "../shared/api.js";
 import { paidModel } from "../shared/taskModels.js";
 import { StudioError } from "./errors.js";
@@ -53,6 +55,39 @@ export function configDir(env: NodeJS.ProcessEnv = process.env, platform = proce
 /** A provider as the API returns it: no key, only its hint (US-21, D34). */
 export function providerView({ apiKey, ...provider }: Provider): ProviderView {
   return { ...provider, apiKeyHint: apiKeyHint(apiKey) };
+}
+
+/** Settings as a team Member sees them: task availability only, no baseUrls or key hints (US-22). */
+export function redactSettingsForMember(settings: Settings): MemberSettingsView {
+  const providers = new Map((settings.providers ?? []).map((p) => [p.id, p]));
+  const tasks = {} as MemberSettingsView["tasks"];
+  for (const task of AI_TASKS) {
+    const assigned = settings.llm?.taskModels?.[task] ?? settings.paidTaskModels?.[task];
+    let entry: MemberTaskAvailability;
+    if (assigned && typeof assigned === "object") {
+      const provider = providers.get(assigned.provider);
+      entry = {
+        configured: Boolean(provider),
+        label: provider?.label ?? assigned.provider,
+        model: assigned.model,
+        paid: true,
+      };
+    } else {
+      const model = typeof assigned === "string" ? assigned : (settings.llm?.model ?? null);
+      entry = {
+        configured: Boolean(settings.llm && model),
+        label: "Local",
+        model,
+        paid: false,
+      };
+    }
+    tasks[task] = entry;
+  }
+  return {
+    mode: "team",
+    aiAvailable: AI_TASKS.some((task) => tasks[task].configured),
+    tasks,
+  };
 }
 
 /** Settings as the API returns them: the apiKey masked, and providers as ProviderViews. */

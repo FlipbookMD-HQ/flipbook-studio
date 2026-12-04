@@ -67,6 +67,18 @@ export const ERROR_CODES = [
   // US-26: restore a whole deck from a version.
   "DECK_DIRTY",
   "VERSION_STALE",
+  // US-22: team mode authentication and RBAC.
+  "AUTH_SETUP_REQUIRED",
+  "AUTH_ALREADY_SETUP",
+  "AUTH_REQUIRED",
+  "AUTH_INVALID_CREDENTIALS",
+  "AUTH_USER_DISABLED",
+  "AUTH_RATE_LIMITED",
+  "CSRF_INVALID",
+  "FORBIDDEN",
+  "USER_EXISTS",
+  "USER_NOT_FOUND",
+  "LAST_ADMIN",
   "INTERNAL",
 ] as const;
 
@@ -971,3 +983,129 @@ export const SlideRestoreResponseSchema = z.object({
   skippedAssets: z.array(z.object({ path: z.string(), reason: z.string() })),
 });
 export type SlideRestoreResponse = z.infer<typeof SlideRestoreResponseSchema>;
+
+// US-22: team mode authentication, users & RBAC.
+export const CSRF_HEADER = "x-flipbook-csrf";
+export const SESSION_COOKIE = "flipbook_session";
+export const UserRoleSchema = z.enum(["admin", "member"]);
+export type UserRole = z.infer<typeof UserRoleSchema>;
+
+export const UsernameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9._-]{2,32}$/, "Use 2-32 lowercase letters, digits, dots, dashes or underscores.");
+export const DisplayNameSchema = z
+  .string()
+  .trim()
+  .min(1, "Enter a display name.")
+  .max(80, "Use at most 80 characters.");
+export const TeamEmailSchema = z
+  .string()
+  .trim()
+  .min(3, "Enter an email address.")
+  .max(120, "Use at most 120 characters.")
+  .regex(/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/, "Enter a valid email address.");
+export const PasswordSchema = z
+  .string()
+  .min(8, "Use at least 8 characters.")
+  .max(128, "Use at most 128 characters.");
+
+export const TeamUserViewSchema = z.object({
+  id: z.string(),
+  username: z.string(),
+  displayName: z.string(),
+  email: z.string(),
+  role: UserRoleSchema,
+  disabled: z.boolean(),
+  createdAt: z.string(),
+});
+export type TeamUserView = z.infer<typeof TeamUserViewSchema>;
+
+export const AuthSessionResponseSchema = z.object({
+  mode: z.enum(["solo", "team"]),
+  setupRequired: z.boolean(),
+  user: TeamUserViewSchema.nullable(),
+  csrfToken: z.string().nullable(),
+});
+export type AuthSessionResponse = z.infer<typeof AuthSessionResponseSchema>;
+
+export const AuthSetupRequestSchema = z
+  .object({
+    username: UsernameSchema,
+    displayName: DisplayNameSchema,
+    email: TeamEmailSchema,
+    password: PasswordSchema,
+  })
+  .strict();
+export type AuthSetupRequest = z.infer<typeof AuthSetupRequestSchema>;
+
+export const AuthLoginRequestSchema = z
+  .object({
+    username: z.string().trim().min(1, "Enter your username.").max(128),
+    password: z.string().min(1, "Enter your password.").max(128),
+  })
+  .strict();
+export type AuthLoginRequest = z.infer<typeof AuthLoginRequestSchema>;
+
+export const AuthLoginResponseSchema = z.object({
+  user: TeamUserViewSchema,
+  csrfToken: z.string(),
+});
+export type AuthLoginResponse = z.infer<typeof AuthLoginResponseSchema>;
+
+export const AuthMePatchRequestSchema = z
+  .object({
+    displayName: DisplayNameSchema.optional(),
+    email: TeamEmailSchema.optional(),
+    currentPassword: z.string().min(1).max(128).optional(),
+    newPassword: PasswordSchema.optional(),
+  })
+  .strict()
+  .refine((data) => !data.newPassword || Boolean(data.currentPassword), {
+    message: "Enter your current password to set a new one.",
+    path: ["currentPassword"],
+  });
+export type AuthMePatchRequest = z.infer<typeof AuthMePatchRequestSchema>;
+
+export const TeamUsersResponseSchema = z.object({
+  users: z.array(TeamUserViewSchema),
+});
+export type TeamUsersResponse = z.infer<typeof TeamUsersResponseSchema>;
+
+export const CreateTeamUserRequestSchema = z
+  .object({
+    username: UsernameSchema,
+    displayName: DisplayNameSchema,
+    email: TeamEmailSchema,
+    role: UserRoleSchema,
+    password: PasswordSchema,
+  })
+  .strict();
+export type CreateTeamUserRequest = z.infer<typeof CreateTeamUserRequestSchema>;
+
+export const UpdateTeamUserRequestSchema = z
+  .object({
+    displayName: DisplayNameSchema.optional(),
+    email: TeamEmailSchema.optional(),
+    role: UserRoleSchema.optional(),
+    disabled: z.boolean().optional(),
+    newPassword: PasswordSchema.optional(),
+  })
+  .strict();
+export type UpdateTeamUserRequest = z.infer<typeof UpdateTeamUserRequestSchema>;
+
+export const MemberTaskAvailabilitySchema = z.object({
+  configured: z.boolean(),
+  label: z.string(),
+  model: z.string().nullable(),
+  paid: z.boolean(),
+});
+export type MemberTaskAvailability = z.infer<typeof MemberTaskAvailabilitySchema>;
+
+export const MemberSettingsViewSchema = z.object({
+  mode: z.literal("team"),
+  aiAvailable: z.boolean(),
+  tasks: z.record(z.enum(AI_TASKS), MemberTaskAvailabilitySchema),
+});
+export type MemberSettingsView = z.infer<typeof MemberSettingsViewSchema>;
