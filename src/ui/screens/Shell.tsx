@@ -250,7 +250,7 @@ export function Shell({
 /** Shows the API error: code, message, file path and any blueprint violations. */
 export function ErrorNotice({ error, onDismiss }: { error: ApiError; onDismiss?: () => void }) {
   const violations = Array.isArray(error.details?.violations)
-    ? (error.details.violations as { source: string; message: string }[])
+    ? (error.details.violations as (string | { source?: string; message: string })[])
     : [];
   return (
     <div className="error-notice" role="alert">
@@ -264,13 +264,30 @@ export function ErrorNotice({ error, onDismiss }: { error: ApiError; onDismiss?:
         ) : null}
       </div>
       {error.path ? <p className="error-path mono">{error.path}</p> : null}
+      {error.code === "LLM_PROVIDER_MISSING" ? (
+        // US-24: the task's provider was removed; there's no fallback, so the fix is in Settings.
+        <p>
+          <Link to="/settings#routing" data-testid="choose-model-link">
+            Choose a model in Settings
+          </Link>
+        </p>
+      ) : null}
       {violations.length ? (
         <ul className="violation-list">
-          {violations.map((v, i) => (
-            <li key={i}>
-              <code>{v.source}</code> — {v.message}
-            </li>
-          ))}
+          {violations.map((v, i) =>
+            typeof v === "string" ? (
+              <li key={i}>{v}</li>
+            ) : (
+              <li key={i}>
+                {v.source ? (
+                  <>
+                    <code>{v.source}</code> —{" "}
+                  </>
+                ) : null}
+                {v.message}
+              </li>
+            ),
+          )}
         </ul>
       ) : null}
     </div>
