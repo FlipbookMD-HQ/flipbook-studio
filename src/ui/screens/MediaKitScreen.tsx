@@ -27,6 +27,7 @@ import {
 } from "../api";
 import { BlueprintEditor } from "./BlueprintEditor";
 import { ChromeSection, OverviewSection, TemplatesSection, ThemesSection } from "./KitSections";
+import { KitCompareStage } from "./KitCompareStage";
 import {
   KitHistoryDrawer,
   KitPreviewBanner,
@@ -99,6 +100,7 @@ export function MediaKitScreen() {
   const [dialog, setDialog] = useState<null | "copy" | "rename">(null);
   const [dialogName, setDialogName] = useState("");
   const [historyPreview, setHistoryPreview] = useState<KitHistoryPreview | null>(null);
+  const [comparingFrom, setComparingFrom] = useState<string | null>(null);
   const leaving = useRef(false);
   const renamedFrom = (location.state as { renamedFrom?: { name: string; decks: string[] } } | null)
     ?.renamedFrom;
@@ -345,7 +347,14 @@ export function MediaKitScreen() {
           creating={creating}
           hasUnsavedEdits={dirty}
           previewing={historyPreview}
-          onPreview={setHistoryPreview}
+          onPreview={(preview) => {
+            setComparingFrom(null);
+            setHistoryPreview(preview);
+          }}
+          onCompare={(sha) => {
+            setHistoryPreview(null);
+            setComparingFrom(sha);
+          }}
           onRestored={(doc) => {
             setSaved({ source: doc.source, hash: doc.hash });
             setSource(doc.source);
@@ -463,20 +472,40 @@ export function MediaKitScreen() {
           )}
         </div>
       }
-      stageLabel="Sample deck"
+      stageLabel={comparingFrom ? "Compare versions" : "Sample deck"}
       stageNotices={
-        <>
-          {historyPreview ? (
-            <KitPreviewBanner previewing={historyPreview} onExit={() => setHistoryPreview(null)} />
-          ) : null}
-          {previewErrors.length ? (
-            <ul className="inline-problems" data-testid="preview-errors">
-              {previewErrors.map((error) => (
-                <li key={error}>{error}</li>
-              ))}
-            </ul>
-          ) : null}
-        </>
+        comparingFrom ? null : (
+          <>
+            {historyPreview ? (
+              <KitPreviewBanner previewing={historyPreview} onExit={() => setHistoryPreview(null)} />
+            ) : null}
+            {previewErrors.length ? (
+              <ul className="inline-problems" data-testid="preview-errors">
+                {previewErrors.map((error) => (
+                  <li key={error}>{error}</li>
+                ))}
+              </ul>
+            ) : null}
+          </>
+        )
+      }
+      stageContent={
+        comparingFrom && scope === "library" && routeName ? (
+          <KitCompareStage
+            kind="group"
+            name={routeName}
+            initialFrom={comparingFrom}
+            hasUnsavedEdits={dirty}
+            onClose={() => setComparingFrom(null)}
+            onRestored={(doc) => {
+              setSaved({ source: doc.source, hash: doc.hash });
+              setSource(doc.source);
+              setRawEdited(false);
+              queryClient.setQueryData(["kit", "group", scope, routeName], doc);
+              void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+            }}
+          />
+        ) : undefined
       }
       previewHtml={historyPreview ? historyPreview.html : html || null}
       previewTitle="Media kit sample deck"

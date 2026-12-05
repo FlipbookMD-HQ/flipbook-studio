@@ -6,6 +6,7 @@ import {
   type CreateDeckRequest,
   type PatchDeckRequest,
   DeckComparisonSchema,
+  KitComparisonSchema,
   DeckDetailSchema,
   AddSlideResponseSchema,
   ExportJobSchema,
@@ -680,4 +681,11 @@ export const compareVersions = (deckId: string, from: string, to = "now") =>
   apiFetch(
     `${deckUrl(deckId)}/compare?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
     DeckComparisonSchema,
+  );
+
+// US-35: compare two library kit versions side by side.
+export const compareKitVersions = (kind: KitKind, name: string, from: string, to = "now") =>
+  apiFetch(
+    `${libraryKitUrl(kind, name)}/compare?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+    KitComparisonSchema,
   );

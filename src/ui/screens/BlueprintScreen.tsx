@@ -17,6 +17,7 @@ import { BlueprintEditor } from "./BlueprintEditor";
 import { blueprintPath } from "./BlueprintsScreen";
 import { DuplicateKitButton } from "./Duplicate";
 import { DraftKitButton, kitDraftOf } from "./DraftKitDialog";
+import { KitCompareStage } from "./KitCompareStage";
 import {
   KitHistoryDrawer,
   KitPreviewBanner,
@@ -81,6 +82,7 @@ export function BlueprintScreen() {
   const [saveError, setSaveError] = useState<ApiError | null>(null);
   const [saving, setSaving] = useState(false);
   const [historyPreview, setHistoryPreview] = useState<KitHistoryPreview | null>(null);
+  const [comparingFrom, setComparingFrom] = useState<string | null>(null);
   const leaving = useRef(false);
 
   // An AI draft (US-14) opens unsaved; each new draft replaces the editor's content.
@@ -266,7 +268,14 @@ export function BlueprintScreen() {
           deckId={routeDeck}
           hasUnsavedEdits={dirty}
           previewing={historyPreview}
-          onPreview={setHistoryPreview}
+          onPreview={(preview) => {
+            setComparingFrom(null);
+            setHistoryPreview(preview);
+          }}
+          onCompare={(sha) => {
+            setHistoryPreview(null);
+            setComparingFrom(sha);
+          }}
           onRestored={(doc) => {
             setSaved({ source: doc.source, hash: doc.hash });
             setSource(doc.source);
@@ -341,14 +350,29 @@ export function BlueprintScreen() {
           )}
         </div>
       }
-      stageLabel="Blueprint & deck check"
+      stageLabel={comparingFrom ? "Compare versions" : "Blueprint & deck check"}
       stageNotices={
-        historyPreview ? (
+        comparingFrom ? null : historyPreview ? (
           <KitPreviewBanner previewing={historyPreview} onExit={() => setHistoryPreview(null)} />
         ) : null
       }
       stageContent={
-        historyPreview ? (
+        comparingFrom && scope === "library" && libraryName ? (
+          <KitCompareStage
+            kind="blueprint"
+            name={libraryName}
+            initialFrom={comparingFrom}
+            hasUnsavedEdits={dirty}
+            onClose={() => setComparingFrom(null)}
+            onRestored={(doc) => {
+              setSaved({ source: doc.source, hash: doc.hash });
+              setSource(doc.source);
+              setRawEdited(false);
+              queryClient.setQueryData(["kit", "blueprint", scope, routeDeck ?? libraryName], doc);
+              void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+            }}
+          />
+        ) : historyPreview ? (
           <pre className="mono" data-testid="kit-version-source-preview">
             {historyPreview.source}
           </pre>
