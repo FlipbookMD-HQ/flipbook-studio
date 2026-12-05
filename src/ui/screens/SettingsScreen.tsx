@@ -2,18 +2,30 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AI_TASKS,
+  AI_TASK_LABELS,
   API_KEY_MASK,
   type AiTask,
   type ApiError,
   type LlmTestResponse,
+  type MemberSettingsView,
   type ProviderView,
   type SettingsView,
 } from "../../shared/api";
-import { ApiRequestError, getSettings, getUsage, listLlmModels, putSettings, testLlm } from "../api";
+import {
+  ApiRequestError,
+  getSettings,
+  getUsage,
+  isMemberSettings,
+  listLlmModels,
+  putSettings,
+  testLlm,
+} from "../api";
+import { useAuth } from "../auth";
 import { decodeTaskModel, encodeTaskModel } from "../../shared/taskModels";
 import { modelMark } from "../modelMarks";
 import { ProvidersSection } from "./ProvidersSection";
 import { TaskModelPicker } from "./TaskModelPicker";
+import { TeamSection } from "./TeamSection";
 import { ErrorNotice, Shell } from "./Shell";
 
 const PRESETS = [
@@ -52,10 +64,22 @@ const NO_TASK_MODELS: Record<AiTask, string> = { rewrite: "", generate: "", draf
 
 /** Settings → Local model: where the LLM is, which model, and a connection test. */
 export function SettingsScreen() {
+  const auth = useAuth();
+  const isTeamAdmin = auth?.session?.mode === "team" && auth.session.user?.role === "admin";
+  const isTeamMember = auth?.session?.mode === "team" && auth.session.user?.role === "member";
+  const [tab, setTab] = useState<"ai" | "team">(() =>
+    isTeamAdmin && typeof window !== "undefined" && window.location.hash === "#team" ? "team" : "ai",
+  );
   const queryClient = useQueryClient();
   const settings = useQuery({ queryKey: ["settings"], queryFn: getSettings });
   // US-25: session token totals, fresh each time Settings opens.
-  const usage = useQuery({ queryKey: ["usage"], queryFn: getUsage, staleTime: 0, refetchOnMount: "always" });
+  const usage = useQuery({
+    queryKey: ["usage"],
+    queryFn: getUsage,
+    staleTime: 0,
+    refetchOnMount: "always",
+    enabled: !isTeamMember,
+  });
   const [baseUrl, setBaseUrl] = useState("");
   const [preset, setPreset] = useState<PresetId>("ollama");
   const [model, setModel] = useState("");
@@ -77,7 +101,9 @@ export function SettingsScreen() {
   const [saved, setSaved] = useState(false);
 
   // US-24: list each provider's chat models for the task pickers (again when providers change).
-  const providerIds = (settings.data?.providers ?? []).map((provider) => provider.id).join(",");
+  const adminProviders =
+    settings.data && !isMemberSettings(settings.data) ? settings.data.providers : undefined;
+  const providerIds = (adminProviders ?? []).map((provider) => provider.id).join(",");
   useEffect(() => {
     if (!providerIds) return;
     let current = true;
@@ -115,7 +141,7 @@ export function SettingsScreen() {
   };
 
   useEffect(() => {
-    if (!settings.data) return;
+    if (!settings.data || isMemberSettings(settings.data)) return;
     const llm = settings.data.llm;
     const url = llm?.baseUrl ?? PRESETS[0].url;
     setBaseUrl(url);
@@ -140,7 +166,7 @@ export function SettingsScreen() {
     // Runs when saved LLM settings arrive (a provider change keeps the same llm object, so unsaved
     // edits here survive it); refreshModels only reads values set just above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.data?.llm]);
+  }, [settings.data && !isMemberSettings(settings.data) ? settings.data.llm : undefined]);
 
   const pickPreset = (id: PresetId) => {
     setPreset(id);
@@ -207,6 +233,14 @@ export function SettingsScreen() {
         <ErrorNotice error={asApiError(settings.error)} />
       </Shell>
     );
+  if (isMemberSettings(settings.data)) {
+    return (
+      <Shell crumb="Settings">
+        <MemberAiStatusView view={settings.data} />
+      </Shell>
+    );
+  }
+  const adminSettings: SettingsView = settings.data;
 
   const host = remoteHost(baseUrl);
   const reason = !/^https?:\/\/\S+$/i.test(baseUrl.trim())
@@ -223,241 +257,322 @@ export function SettingsScreen() {
     <Shell
       crumb="Settings"
       actions={
-        <>
-          {reason ? (
-            <span className="muted" data-testid="save-reason">
-              {reason}
-            </span>
-          ) : null}
-          <button type="button" className="primary" disabled={Boolean(reason)} onClick={() => void save()}>
-            Save
-          </button>
-        </>
+        tab === "ai" ? (
+          <>
+            {reason ? (
+              <span className="muted" data-testid="save-reason">
+                {reason}
+              </span>
+            ) : null}
+            <button type="button" className="primary" disabled={Boolean(reason)} onClick={() => void save()}>
+              Save
+            </button>
+          </>
+        ) : undefined
       }
     >
-      <div className="settings-layout">
-        <nav className="settings-nav" aria-label="Preferences">
-          <p className="eyebrow mono">Preferences</p>
-          <a href="#provider" className="active">
-            Local AI &amp; engine <i className="dot" aria-hidden="true" />
-          </a>
-          <a href="#routing">Task routing</a>
-          <a href="#bounds">Sampling &amp; repair</a>
-          <a href="#diagnostics">Diagnostics</a>
-          <a href="#providers">Providers</a>
-          <div className="engine-card mono small">
-            <span>
-              <i className={settings.data.llm ? "dot" : "dot danger"} aria-hidden="true" />{" "}
-              {settings.data.llm ? "Engine configured" : "Not configured"}
-            </span>
-            {settings.data.llm ? <span className="muted">{model || "no model"}</span> : null}
-          </div>
-        </nav>
-        <section className="settings" aria-labelledby="llm-title">
-          <header className="settings-head">
-            <div>
-              <h1 id="llm-title">
-                Local AI &amp; inference engine{" "}
-                {host ? (
-                  <span className="tag danger">Remote</span>
-                ) : (
-                  <span className="tag ok">Local only</span>
-                )}
-              </h1>
-              <p className="muted">
-                AI features use an OpenAI-compatible server on your machine, such as Ollama or LM Studio.
-                Settings are stored outside your decks.
-              </p>
+      {isTeamAdmin ? (
+        <div className="settings-tabs" role="tablist" aria-label="Settings sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "ai"}
+            className={tab === "ai" ? "settings-tab active" : "settings-tab"}
+            onClick={() => setTab("ai")}
+          >
+            AI &amp; engine
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "team"}
+            className={tab === "team" ? "settings-tab active" : "settings-tab"}
+            onClick={() => setTab("team")}
+          >
+            Team
+          </button>
+        </div>
+      ) : null}
+      {isTeamAdmin && tab === "team" ? (
+        <TeamSection />
+      ) : (
+        <div className="settings-layout">
+          <nav className="settings-nav" aria-label="Preferences">
+            <p className="eyebrow mono">Preferences</p>
+            <a href="#provider" className="active">
+              Local AI &amp; engine <i className="dot" aria-hidden="true" />
+            </a>
+            <a href="#routing">Task routing</a>
+            <a href="#bounds">Sampling &amp; repair</a>
+            <a href="#diagnostics">Diagnostics</a>
+            <a href="#providers">Providers</a>
+            <div className="engine-card mono small">
+              <span>
+                <i className={adminSettings.llm ? "dot" : "dot danger"} aria-hidden="true" />{" "}
+                {adminSettings.llm ? "Engine configured" : "Not configured"}
+              </span>
+              {adminSettings.llm ? <span className="muted">{model || "no model"}</span> : null}
             </div>
-          </header>
-          {host ? null : (
-            <div className="privacy-card">
-              <strong>Private by default</strong>
-              <p className="muted">
-                With a loopback base URL, rewriting, generation and chat stay on this machine. No deck content
-                leaves it.
-              </p>
-            </div>
-          )}
-          {saveError ? <ErrorNotice error={saveError} /> : null}
-          {saved ? (
-            <p className="ok" role="status">
-              Saved. AI features use {model}.
-            </p>
-          ) : null}
-          <div className="settings-card" id="provider">
-            <h2 className="card-title">1. Inference provider</h2>
-            <fieldset className="choices segmented-radios">
-              <legend>Server</legend>
-              {PRESETS.map((item) => (
-                <label key={item.id} className="choice">
-                  <input
-                    type="radio"
-                    name="preset"
-                    checked={preset === item.id}
-                    onChange={() => pickPreset(item.id)}
-                  />
-                  {item.label}
-                </label>
-              ))}
-            </fieldset>
-            <label className="field">
-              <span>Base URL</span>
-              <input
-                value={baseUrl}
-                onChange={(event) => {
-                  setBaseUrl(event.target.value);
-                  setPreset(presetFor(event.target.value));
-                }}
-                onBlur={() => void refreshModels()}
-                placeholder="http://127.0.0.1:11434/v1"
-              />
-            </label>
-            {host ? (
-              <p className="warning" data-testid="remote-notice">
-                Deck content will be sent to {host}.
-              </p>
-            ) : null}
-            <div className="kit-row">
-              <label className="field compact">
-                <span>Model</span>
-                <select aria-label="Model" value={model} onChange={(event) => setModel(event.target.value)}>
-                  {offered.length ? null : <option value="">No model</option>}
-                  {offered.map((id) => (
-                    <option key={id} value={id}>
-                      {id === model && defaultMark === "not a chat model" ? `${id} (not a chat model)` : id}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button type="button" onClick={() => void refreshModels()} disabled={loadingModels || !baseUrl}>
-                {loadingModels ? "Loading…" : "Refresh models"}
-              </button>
-            </div>
-            {defaultMark === "not a chat model" ? (
-              <p className="field-error" data-testid="model-not-chat">
-                {model} is not a chat model. Pick another model.
-              </p>
-            ) : null}
-            {models && models.length === 0 ? (
-              <p className="warning" data-testid="no-models">
-                No models — <code>ollama pull &lt;model&gt;</code>
-              </p>
-            ) : null}
-            {modelsError ? (
-              <div data-testid="models-error">
-                <ErrorNotice error={modelsError} />
-                {HINTS[modelsError.code] ? <p className="muted">{HINTS[modelsError.code]}</p> : null}
+          </nav>
+          <section className="settings" aria-labelledby="llm-title">
+            <header className="settings-head">
+              <div>
+                <h1 id="llm-title">
+                  Local AI &amp; inference engine{" "}
+                  {host ? (
+                    <span className="tag danger">Remote</span>
+                  ) : (
+                    <span className="tag ok">Local only</span>
+                  )}
+                </h1>
+                <p className="muted">
+                  AI features use an OpenAI-compatible server on your machine, such as Ollama or LM Studio.
+                  Settings are stored outside your decks.
+                </p>
               </div>
-            ) : null}
-            <label className="field narrow">
-              <span>API key (optional)</span>
-              <input
-                type="password"
-                autoComplete="off"
-                value={apiKey}
-                onChange={(event) => {
-                  setApiKey(event.target.value);
-                  setKeyTouched(true);
-                }}
-                onFocus={() => {
-                  if (apiKey === API_KEY_MASK) {
-                    setApiKey("");
-                    setKeyTouched(true);
-                  }
-                }}
-              />
-            </label>
-          </div>
-          <div className="settings-card" id="routing">
-            <h2 className="card-title">2. Task routing</h2>
-            <fieldset className="task-models" data-testid="task-models">
-              <legend>Model for each task</legend>
-              <p className="muted">
-                Use a small model for quick edits and a larger one for whole decks. &ldquo;Same as
-                default&rdquo; is the local model above. A provider&apos;s model sends that task&apos;s
-                content to the provider; nothing falls back to another one.
+            </header>
+            {host ? null : (
+              <div className="privacy-card">
+                <strong>Private by default</strong>
+                <p className="muted">
+                  With a loopback base URL, rewriting, generation and chat stay on this machine. No deck
+                  content leaves it.
+                </p>
+              </div>
+            )}
+            {saveError ? <ErrorNotice error={saveError} /> : null}
+            {saved ? (
+              <p className="ok" role="status">
+                Saved. AI features use {model}.
               </p>
-              {AI_TASKS.map((task) => (
-                <TaskModelPicker
-                  key={task}
-                  task={task}
-                  value={taskModels[task]}
-                  defaultModel={model}
-                  localModels={models}
-                  providers={settings.data.providers ?? []}
-                  providerModels={providerModels}
-                  onChange={(value) => setTaskModels({ ...taskModels, [task]: value })}
+            ) : null}
+            <div className="settings-card" id="provider">
+              <h2 className="card-title">1. Inference provider</h2>
+              <fieldset className="choices segmented-radios">
+                <legend>Server</legend>
+                {PRESETS.map((item) => (
+                  <label key={item.id} className="choice">
+                    <input
+                      type="radio"
+                      name="preset"
+                      checked={preset === item.id}
+                      onChange={() => pickPreset(item.id)}
+                    />
+                    {item.label}
+                  </label>
+                ))}
+              </fieldset>
+              <label className="field">
+                <span>Base URL</span>
+                <input
+                  value={baseUrl}
+                  onChange={(event) => {
+                    setBaseUrl(event.target.value);
+                    setPreset(presetFor(event.target.value));
+                  }}
+                  onBlur={() => void refreshModels()}
+                  placeholder="http://127.0.0.1:11434/v1"
                 />
-              ))}
-            </fieldset>
-          </div>
-          <div className="settings-card" id="bounds">
-            <h2 className="card-title">3. Sampling &amp; repair bounds</h2>
-            <div className="bounds">
-              <RangeField
-                label="Temperature"
-                min={0}
-                max={2}
-                step={0.1}
-                value={temperature}
-                onChange={setTemperature}
-                hint={["0 (strict)", "2 (creative)"]}
-              />
-              <RangeField
-                label="Timeout (seconds)"
-                min={5}
-                max={600}
-                step={5}
-                value={timeoutS}
-                onChange={setTimeoutS}
-                hint={["5 s", "600 s"]}
-              />
-              <RangeField
-                label="Repair rounds"
-                min={0}
-                max={3}
-                step={1}
-                value={repairRounds}
-                onChange={setRepairRounds}
-                hint={["0 (fail fast)", "3 (keep fixing)"]}
-              />
-            </div>
-          </div>
-          <div className="settings-card" id="diagnostics">
-            <h2 className="card-title">4. Diagnostics</h2>
-            <div className="kit-row">
-              <button type="button" onClick={() => void runTest()} disabled={Boolean(reason) || test.running}>
-                {test.running ? "Testing…" : "Test"}
-              </button>
-              {settings.data.llm ? (
-                <button type="button" className="danger" onClick={() => void disconnect()}>
-                  Disconnect
-                </button>
-              ) : null}
-            </div>
-            <div data-testid="test-result" aria-live="polite">
-              {test.result ? (
-                <p className="ok">
-                  “{test.result.reply}” in {test.result.latencyMs} ms
+              </label>
+              {host ? (
+                <p className="warning" data-testid="remote-notice">
+                  Deck content will be sent to {host}.
                 </p>
               ) : null}
-              {test.error ? (
-                <>
-                  <ErrorNotice error={test.error} />
-                  {HINTS[test.error.code] ? <p className="muted">{HINTS[test.error.code]}</p> : null}
-                </>
+              <div className="kit-row">
+                <label className="field compact">
+                  <span>Model</span>
+                  <select aria-label="Model" value={model} onChange={(event) => setModel(event.target.value)}>
+                    {offered.length ? null : <option value="">No model</option>}
+                    {offered.map((id) => (
+                      <option key={id} value={id}>
+                        {id === model && defaultMark === "not a chat model" ? `${id} (not a chat model)` : id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void refreshModels()}
+                  disabled={loadingModels || !baseUrl}
+                >
+                  {loadingModels ? "Loading…" : "Refresh models"}
+                </button>
+              </div>
+              {defaultMark === "not a chat model" ? (
+                <p className="field-error" data-testid="model-not-chat">
+                  {model} is not a chat model. Pick another model.
+                </p>
               ) : null}
+              {models && models.length === 0 ? (
+                <p className="warning" data-testid="no-models">
+                  No models — <code>ollama pull &lt;model&gt;</code>
+                </p>
+              ) : null}
+              {modelsError ? (
+                <div data-testid="models-error">
+                  <ErrorNotice error={modelsError} />
+                  {HINTS[modelsError.code] ? <p className="muted">{HINTS[modelsError.code]}</p> : null}
+                </div>
+              ) : null}
+              <label className="field narrow">
+                <span>API key (optional)</span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={apiKey}
+                  onChange={(event) => {
+                    setApiKey(event.target.value);
+                    setKeyTouched(true);
+                  }}
+                  onFocus={() => {
+                    if (apiKey === API_KEY_MASK) {
+                      setApiKey("");
+                      setKeyTouched(true);
+                    }
+                  }}
+                />
+              </label>
             </div>
-          </div>
-          <ProvidersSection
-            providers={settings.data.providers ?? []}
-            onChange={setProviders}
-            usage={usage.data}
-          />
-        </section>
-      </div>
+            <div className="settings-card" id="routing">
+              <h2 className="card-title">2. Task routing</h2>
+              <fieldset className="task-models" data-testid="task-models">
+                <legend>Model for each task</legend>
+                <p className="muted">
+                  Use a small model for quick edits and a larger one for whole decks. &ldquo;Same as
+                  default&rdquo; is the local model above. A provider&apos;s model sends that task&apos;s
+                  content to the provider; nothing falls back to another one.
+                </p>
+                {AI_TASKS.map((task) => (
+                  <TaskModelPicker
+                    key={task}
+                    task={task}
+                    value={taskModels[task]}
+                    defaultModel={model}
+                    localModels={models}
+                    providers={adminSettings.providers ?? []}
+                    providerModels={providerModels}
+                    onChange={(value) => setTaskModels({ ...taskModels, [task]: value })}
+                  />
+                ))}
+              </fieldset>
+            </div>
+            <div className="settings-card" id="bounds">
+              <h2 className="card-title">3. Sampling &amp; repair bounds</h2>
+              <div className="bounds">
+                <RangeField
+                  label="Temperature"
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  value={temperature}
+                  onChange={setTemperature}
+                  hint={["0 (strict)", "2 (creative)"]}
+                />
+                <RangeField
+                  label="Timeout (seconds)"
+                  min={5}
+                  max={600}
+                  step={5}
+                  value={timeoutS}
+                  onChange={setTimeoutS}
+                  hint={["5 s", "600 s"]}
+                />
+                <RangeField
+                  label="Repair rounds"
+                  min={0}
+                  max={3}
+                  step={1}
+                  value={repairRounds}
+                  onChange={setRepairRounds}
+                  hint={["0 (fail fast)", "3 (keep fixing)"]}
+                />
+              </div>
+            </div>
+            <div className="settings-card" id="diagnostics">
+              <h2 className="card-title">4. Diagnostics</h2>
+              <div className="kit-row">
+                <button
+                  type="button"
+                  onClick={() => void runTest()}
+                  disabled={Boolean(reason) || test.running}
+                >
+                  {test.running ? "Testing…" : "Test"}
+                </button>
+                {adminSettings.llm ? (
+                  <button type="button" className="danger" onClick={() => void disconnect()}>
+                    Disconnect
+                  </button>
+                ) : null}
+              </div>
+              <div data-testid="test-result" aria-live="polite">
+                {test.result ? (
+                  <p className="ok">
+                    “{test.result.reply}” in {test.result.latencyMs} ms
+                  </p>
+                ) : null}
+                {test.error ? (
+                  <>
+                    <ErrorNotice error={test.error} />
+                    {HINTS[test.error.code] ? <p className="muted">{HINTS[test.error.code]}</p> : null}
+                  </>
+                ) : null}
+              </div>
+            </div>
+            <ProvidersSection
+              providers={adminSettings.providers ?? []}
+              onChange={setProviders}
+              usage={usage.data}
+            />
+          </section>
+        </div>
+      )}
     </Shell>
+  );
+}
+
+/** Read-only AI task availability for Team Members (no provider URLs, key hints, or Team controls). */
+function MemberAiStatusView({ view }: { view: MemberSettingsView }) {
+  return (
+    <section className="settings" aria-labelledby="member-ai-title" data-testid="member-ai-status">
+      <header className="settings-head">
+        <div>
+          <h1 id="member-ai-title">
+            AI task availability{" "}
+            <span className={view.aiAvailable ? "tag ok" : "tag"}>
+              {view.aiAvailable ? "Available" : "Not configured"}
+            </span>
+          </h1>
+          <p className="muted">AI providers, API keys, and team accounts are managed by a Team Admin.</p>
+        </div>
+      </header>
+      <div className="settings-card">
+        <h2 className="card-title">Tasks</h2>
+        <ul className="team-list">
+          {AI_TASKS.map((task) => {
+            const entry = view.tasks[task];
+            return (
+              <li key={task} className="team-row" data-testid={`member-task-${task}`}>
+                <div className="team-user-info">
+                  <div className="team-user-head">
+                    <strong>{AI_TASK_LABELS[task]}</strong>
+                    <span className={entry.configured ? "tag ok" : "tag"}>
+                      {entry.configured ? "Configured" : "Not configured"}
+                    </span>
+                    {entry.configured && entry.paid ? <span className="tag accent">Hosted</span> : null}
+                  </div>
+                  <span className="muted small mono">
+                    {entry.configured
+                      ? `${entry.label}${entry.model ? ` · ${entry.model}` : ""}`
+                      : "Ask an Admin to configure"}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </section>
   );
 }
 

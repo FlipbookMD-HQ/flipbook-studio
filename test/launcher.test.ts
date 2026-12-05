@@ -37,15 +37,24 @@ describe("parseArgs", () => {
       port: 5000,
       open: false,
       library: path.resolve("lib"),
+      team: false,
+      host: "127.0.0.1",
     });
   });
 
-  it.each([["--port"], ["--port", "abc"], ["--port", "70000"], ["--host", "0.0.0.0"], ["a", "b"]])(
-    "exits 1 for %j",
-    (...argv) => {
-      expect(() => parseArgs(argv)).toThrow(expect.objectContaining({ exitCode: EXIT.usage }));
-    },
-  );
+  it("parses --team, FLIPBOOK_STUDIO_TEAM=1, and --host", () => {
+    expect(parseArgs(["--team"])).toMatchObject({ team: true, host: "127.0.0.1" });
+    expect(parseArgs([], { FLIPBOOK_STUDIO_TEAM: "1" })).toMatchObject({ team: true, host: "127.0.0.1" });
+    expect(parseArgs(["--team", "--host", "0.0.0.0"])).toMatchObject({ team: true, host: "0.0.0.0" });
+  });
+
+  it.each([["--port"], ["--port", "abc"], ["--port", "70000"], ["a", "b"]])("exits 1 for %j", (...argv) => {
+    expect(() => parseArgs(argv)).toThrow(expect.objectContaining({ exitCode: EXIT.usage }));
+  });
+
+  it.each([[["--host", "0.0.0.0"]], [["--team", "--host", "not-an-ip"]]])("exits 5 for %j", (argv) => {
+    expect(() => parseArgs(argv)).toThrow(expect.objectContaining({ exitCode: EXIT.team }));
+  });
 });
 
 describe("launch", () => {
@@ -128,5 +137,33 @@ describe("launch", () => {
     await launched.close();
     expect(Date.now() - started).toBeLessThan(2000);
     socket.destroy();
+  });
+
+  it("prints a non-loopback HTTP warning in --team mode when bound to 0.0.0.0", async () => {
+    const prev = process.env.FLIPBOOK_STUDIO_CONFIG_DIR;
+    process.env.FLIPBOOK_STUDIO_CONFIG_DIR = await tempDir("studio-cfg-");
+    try {
+      const { launched, logs } = await start({ team: true, host: "0.0.0.0" });
+      expect(logs.join("\n")).toContain("Mode:      team");
+      expect(logs.join("\n")).toContain("WARNING: Studio is listening on 0.0.0.0 over plain HTTP");
+      const session = await (await fetch(`${launched.url}api/auth/session`)).json();
+      expect(session).toEqual({ mode: "team", setupRequired: true, user: null, csrfToken: null });
+    } finally {
+      if (prev === undefined) delete process.env.FLIPBOOK_STUDIO_CONFIG_DIR;
+      else process.env.FLIPBOOK_STUDIO_CONFIG_DIR = prev;
+    }
+  });
+
+  it("exits 6 in --team mode when auth.json is corrupt", async () => {
+    const cfg = await tempDir("studio-cfg-");
+    await write(cfg, { "auth.json": "{not valid json" });
+    const prev = process.env.FLIPBOOK_STUDIO_CONFIG_DIR;
+    process.env.FLIPBOOK_STUDIO_CONFIG_DIR = cfg;
+    try {
+      await expect(start({ team: true, host: "127.0.0.1" })).rejects.toMatchObject({ exitCode: EXIT.auth });
+    } finally {
+      if (prev === undefined) delete process.env.FLIPBOOK_STUDIO_CONFIG_DIR;
+      else process.env.FLIPBOOK_STUDIO_CONFIG_DIR = prev;
+    }
   });
 });
