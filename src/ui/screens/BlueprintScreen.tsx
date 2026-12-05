@@ -17,6 +17,7 @@ import { BlueprintEditor } from "./BlueprintEditor";
 import { blueprintPath } from "./BlueprintsScreen";
 import { DuplicateKitButton } from "./Duplicate";
 import { DraftKitButton, kitDraftOf } from "./DraftKitDialog";
+import { KitStageLayout } from "./KitStageLayout";
 import { CodeEditor } from "./MarkdownEditor";
 import { ErrorNotice, Shell } from "./Shell";
 
@@ -57,19 +58,23 @@ export function BlueprintScreen() {
   });
   const creating = !libraryName && (!routeDeck || kit.data === null);
 
-  const [source, setSource] = useState<string | null>(null);
-  const [saved, setSaved] = useState<{ source: string; hash: string } | null>(null);
+  const location = useLocation();
+  const draft = creating ? kitDraftOf(location) : null;
+  const [source, setSource] = useState<string | null>(
+    () => kit.data?.source ?? draft?.source ?? (creating ? blueprintYaml(STARTER) : null),
+  );
+  const [saved, setSaved] = useState<{ source: string; hash: string } | null>(() =>
+    kit.data ? { source: kit.data.source, hash: kit.data.hash } : null,
+  );
   const [rawEdited, setRawEdited] = useState(false);
   const [tab, setTab] = useState<"form" | "raw">("form");
-  const [newName, setNewName] = useState("");
+  const [newName, setNewName] = useState(() => (draft && scope === "library" ? draft.name : ""));
   const [checkDeck, setCheckDeck] = useState(routeDeck ?? "");
   const [errors, setErrors] = useState<string[]>([]);
   const [affected, setAffected] = useState<Violation[] | null>(null);
   const [saveError, setSaveError] = useState<ApiError | null>(null);
   const [saving, setSaving] = useState(false);
   const leaving = useRef(false);
-  const location = useLocation();
-  const draft = creating ? kitDraftOf(location) : null;
 
   // An AI draft (US-14) opens unsaved; each new draft replaces the editor's content.
   useEffect(() => {
@@ -205,12 +210,20 @@ export function BlueprintScreen() {
 
   const decks = (workspace.data?.decks ?? []).filter((item) => !item.error);
   return (
-    <Shell
-      wide
+    <KitStageLayout
       crumb={
         <>
           <Link to="/kits/blueprints">Blueprints</Link> · {title}
         </>
+      }
+      title={title}
+      subtitle={
+        <p className="muted mono small">
+          <span className="chip mono">{scope}</span>
+          {value
+            ? ` · ${Object.keys(value.types).length} types · ${value.pages.length} page steps`
+            : " · Outline appears when the YAML parses."}
+        </p>
       }
       actions={
         <>
@@ -234,60 +247,44 @@ export function BlueprintScreen() {
           </button>
         </>
       }
-    >
-      <h1>{title}</h1>
-      {saveError ? <ErrorNotice error={saveError} /> : null}
-      {creating && scope === "library" ? (
-        <label className="field narrow">
-          <span>Blueprint name</span>
-          <input value={newName} onChange={(event) => setNewName(event.target.value.trim())} />
-        </label>
-      ) : null}
-      <div className="blueprint-layout three">
-        <nav className="bp-outline" aria-label="Blueprint outline">
-          <p className="eyebrow mono">
-            <i className="dot" aria-hidden="true" /> Master blueprint
-            <span className="chip mono">{scope}</span>
-          </p>
-          <h2>{title}</h2>
+      notices={saveError ? <ErrorNotice error={saveError} /> : null}
+      inspectorLabel="Blueprint inspector"
+      inspector={
+        <div className="bp-main">
+          {creating && scope === "library" ? (
+            <label className="field">
+              <span>Blueprint name</span>
+              <input value={newName} onChange={(event) => setNewName(event.target.value.trim())} />
+            </label>
+          ) : null}
           {value ? (
-            <>
-              <p className="muted mono small">
-                {Object.keys(value.types).length} types · {value.pages.length} page steps
-              </p>
-              <p className="eyebrow mono">Layout types</p>
-              <ol className="archetypes">
-                {Object.entries(value.types).map(([name, rules], index) => (
-                  <li key={name}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTab("form");
-                        requestAnimationFrame(() =>
-                          document
-                            .querySelector(`[data-testid="type-${CSS.escape(name)}"]`)
-                            ?.scrollIntoView({ behavior: "smooth", block: "center" }),
-                        );
-                      }}
-                    >
-                      <span className="num mono">{String(index + 1).padStart(2, "0")}</span>
-                      <span>
-                        <strong>{name}</strong>
-                        <small className="mono">
-                          {rules?.template ?? "any template"}
-                          {rules?.max_chars ? ` · ≤${rules.max_chars} chars` : ""}
-                        </small>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            </>
-          ) : (
-            <p className="muted small">Outline appears when the YAML parses.</p>
-          )}
-        </nav>
-        <section className="bp-main">
+            <ol className="archetypes" aria-label="Blueprint outline">
+              {Object.entries(value.types).map(([name, rules], index) => (
+                <li key={name}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab("form");
+                      requestAnimationFrame(() =>
+                        document
+                          .querySelector(`[data-testid="type-${CSS.escape(name)}"]`)
+                          ?.scrollIntoView({ behavior: "smooth", block: "center" }),
+                      );
+                    }}
+                  >
+                    <span className="num mono">{String(index + 1).padStart(2, "0")}</span>
+                    <span>
+                      <strong>{name}</strong>
+                      <small className="mono">
+                        {rules?.template ?? "any template"}
+                        {rules?.max_chars ? ` · ≤${rules.max_chars} chars` : ""}
+                      </small>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          ) : null}
           <div role="tablist" className="tabs">
             <button type="button" role="tab" aria-selected={tab === "form"} onClick={() => setTab("form")}>
               Form
@@ -313,66 +310,105 @@ export function BlueprintScreen() {
               label="Blueprint YAML"
             />
           )}
-        </section>
-        <aside className="deck-check" aria-labelledby="check-title">
-          <p className="eyebrow mono">Deck verification</p>
-          <h2 id="check-title">Check against deck</h2>
-          <select
-            aria-label="Check against deck"
-            value={checkDeck}
-            onChange={(event) => setCheckDeck(event.target.value)}
-            disabled={scope === "deck"}
-          >
-            <option value="">No deck</option>
-            {decks.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.title}
-              </option>
-            ))}
-          </select>
-          <div data-testid="deck-check" aria-live="polite">
-            {errors.length ? (
-              <ul className="inline-problems">
-                {errors.map((error) => (
-                  <li key={error}>{error}</li>
-                ))}
-              </ul>
-            ) : affected == null ? (
-              <p className="muted">Pick a deck to see which slides would fail.</p>
-            ) : affected.length === 0 ? (
-              <p className="ok">
-                <i className="dot" aria-hidden="true" /> Every slide passes.
-              </p>
+        </div>
+      }
+      stageLabel="Blueprint & deck check"
+      stageContent={
+        <div className="bp-stage-board">
+          <section className="bp-stage-flow" aria-label="Page sequence preview">
+            <p className="eyebrow mono">Master blueprint flow</p>
+            <h2>Page sequence</h2>
+            {value ? (
+              <ol className="bp-flow-strip">
+                {value.pages.map((step, index) => {
+                  const label = step.any ? step.any.join(" | ") : (step.type ?? "—");
+                  const repeat = step.repeat
+                    ? typeof step.repeat === "number"
+                      ? `×${step.repeat}`
+                      : `${step.repeat.min ?? 1}–${step.repeat.max ?? "∞"}`
+                    : "×1";
+                  const tpl = step.type ? value.types[step.type]?.template : undefined;
+                  return (
+                    <li
+                      key={`${label}-${index}`}
+                      className={affected && affected.length > 0 ? "bp-flow-card failing" : "bp-flow-card"}
+                    >
+                      <span className="num mono">
+                        Step {index + 1} · {repeat}
+                      </span>
+                      <strong>{label || "unassigned"}</strong>
+                      <small className="muted mono">{tpl ?? "any template"}</small>
+                    </li>
+                  );
+                })}
+              </ol>
             ) : (
-              <>
-                <p>
-                  <span className="tag danger">{affected.length} violations</span>{" "}
-                  {new Set(affected.map((item) => item.source)).size} slide(s) would fail:
-                </p>
-                <ul className="violations-list">
-                  {affected.map((item) => (
-                    <li key={item.message}>{item.message}</li>
+              <p className="muted">Fix YAML syntax in Raw YAML to preview page flow.</p>
+            )}
+          </section>
+
+          <section className="bp-stage-check deck-check" aria-labelledby="check-title">
+            <p className="eyebrow mono">Deck verification</p>
+            <h2 id="check-title">Check against deck</h2>
+            <select
+              aria-label="Check against deck"
+              value={checkDeck}
+              onChange={(event) => setCheckDeck(event.target.value)}
+              disabled={scope === "deck"}
+            >
+              <option value="">No deck</option>
+              {decks.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.title}
+                </option>
+              ))}
+            </select>
+            <div data-testid="deck-check" aria-live="polite">
+              {errors.length ? (
+                <ul className="inline-problems">
+                  {errors.map((error) => (
+                    <li key={error}>{error}</li>
                   ))}
                 </ul>
-              </>
-            )}
-          </div>
-        </aside>
-      </div>
-      {blocker.state === "blocked" ? (
-        <dialog open className="dialog" aria-labelledby="leave-title">
-          <h2 id="leave-title">Leave without saving?</h2>
-          <p>Your blueprint changes are not saved.</p>
-          <div className="actions">
-            <button type="button" className="danger" onClick={() => blocker.proceed()}>
-              Discard changes
-            </button>
-            <button type="button" onClick={() => blocker.reset()}>
-              Stay
-            </button>
-          </div>
-        </dialog>
-      ) : null}
-    </Shell>
+              ) : affected == null ? (
+                <p className="muted">Pick a deck to see which slides would fail.</p>
+              ) : affected.length === 0 ? (
+                <p className="ok">
+                  <i className="dot" aria-hidden="true" /> Every slide passes.
+                </p>
+              ) : (
+                <>
+                  <p>
+                    <span className="tag danger">{affected.length} violations</span>{" "}
+                    {new Set(affected.map((item) => item.source)).size} slide(s) would fail:
+                  </p>
+                  <ul className="violations-list">
+                    {affected.map((item) => (
+                      <li key={item.message}>{item.message}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          </section>
+        </div>
+      }
+      dialogs={
+        blocker.state === "blocked" ? (
+          <dialog open className="dialog" aria-labelledby="leave-title">
+            <h2 id="leave-title">Leave without saving?</h2>
+            <p>Your blueprint changes are not saved.</p>
+            <div className="actions">
+              <button type="button" className="danger" onClick={() => blocker.proceed()}>
+                Discard changes
+              </button>
+              <button type="button" onClick={() => blocker.reset()}>
+                Stay
+              </button>
+            </div>
+          </dialog>
+        ) : null
+      }
+    />
   );
 }

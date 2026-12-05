@@ -17,8 +17,12 @@ test("editing a built-in theme's accent updates all five samples and saves as a 
   const before = await fs.readFile(BUILTIN, "utf8");
   await page.goto(`${STUDIO}kits/themes`);
   await page.getByRole("link", { name: "marvel-jarvis" }).click();
+  await expect(page.getByTestId("kit-stage-layout")).toBeVisible();
   await expect(page.getByText("Built-in — save as copy")).toBeVisible();
   await expect(preview(page)).toBeVisible();
+  await page.getByRole("button", { name: "100%", exact: true }).click();
+  await expect(page.getByTestId("kit-zoom-readout")).toHaveText("100%");
+  await page.getByRole("button", { name: "Fit", exact: true }).click();
 
   await page.getByLabel("--slide-accent", { exact: true }).fill("#ff0055");
   await expect

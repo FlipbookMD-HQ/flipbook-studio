@@ -96,35 +96,39 @@ export function BlueprintsScreen() {
 
       <section className="kit-section">
         <h2 className="section-heading">Decks</h2>
-        <ul className="kit-gallery">
-          {folders.map((deck) => {
-            const hasBp = deck.deckKits.includes("blueprint");
-            return (
-              <li key={deck.id} className="kit-card">
-                <Link to={blueprintPath("deck", deck.id)} className="kit-card-preview blueprint-preview">
-                  <BlueprintArt hasFile={hasBp} />
-                </Link>
-                <div className="kit-card-body">
-                  <div className="kit-card-top">
-                    <Link to={blueprintPath("deck", deck.id)} className="kit-card-title">
-                      {deck.title}
-                    </Link>
-                    {hasBp ? (
-                      <span className="badge badge-deck">blueprint.yml</span>
-                    ) : (
-                      <span className="badge">No blueprint</span>
-                    )}
+        {folders.length ? (
+          <ul className="kit-gallery">
+            {folders.map((deck) => {
+              const hasBp = deck.deckKits.includes("blueprint");
+              return (
+                <li key={deck.id} className="kit-card">
+                  <Link to={blueprintPath("deck", deck.id)} className="kit-card-preview blueprint-preview">
+                    <BlueprintArt hasFile={hasBp} />
+                  </Link>
+                  <div className="kit-card-body">
+                    <div className="kit-card-top">
+                      <Link to={blueprintPath("deck", deck.id)} className="kit-card-title">
+                        {deck.title}
+                      </Link>
+                      {hasBp ? (
+                        <span className="badge badge-deck">blueprint.yml</span>
+                      ) : (
+                        <span className="badge">No blueprint</span>
+                      )}
+                    </div>
+                    <div className="kit-card-actions">
+                      <Link to={blueprintPath("deck", deck.id)} className="card-open">
+                        {hasBp ? "Edit" : "Create"}
+                      </Link>
+                    </div>
                   </div>
-                  <div className="kit-card-actions">
-                    <Link to={blueprintPath("deck", deck.id)} className="card-open">
-                      {hasBp ? "Edit" : "Create"}
-                    </Link>
-                  </div>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="muted">No folder decks in this workspace yet.</p>
+        )}
       </section>
     </Shell>
   );

@@ -11,6 +11,7 @@ import {
   type CssToken,
 } from "../../shared/cssTokens";
 import { ApiRequestError, createKit, getKit, previewKit, updateKit } from "../api";
+import { KitStageLayout } from "./KitStageLayout";
 import { CodeEditor } from "./MarkdownEditor";
 import { ErrorNotice, Shell } from "./Shell";
 import { themePath } from "./ThemesScreen";
@@ -140,15 +141,15 @@ export function ThemeEditor() {
   const [newName, setNewName] = useState("");
   // Set just before navigating to a copy that holds the changes, so the leave guard lets it through.
   const leaving = useRef(false);
-  const [source, setSource] = useState<string | null>(null);
-  const [baseHash, setBaseHash] = useState<string | null>(null);
+  const [source, setSource] = useState<string | null>(() => kit.data?.source ?? draft?.source ?? null);
+  const [baseHash, setBaseHash] = useState<string | null>(() => kit.data?.hash ?? null);
   const [tab, setTab] = useState<"tokens" | "raw">("tokens");
   const [html, setHtml] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<ApiError | null>(null);
   const [saveError, setSaveError] = useState<ApiError | null>(null);
   const [saving, setSaving] = useState(false);
   const [copying, setCopying] = useState(false);
-  const [saved, setSaved] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(() => kit.data?.source ?? null);
 
   useEffect(() => {
     if (kit.data) {
@@ -260,11 +261,19 @@ export function ThemeEditor() {
   };
 
   return (
-    <Shell
+    <KitStageLayout
       crumb={
         <>
           <Link to="/kits/themes">Themes</Link> · {title}
         </>
+      }
+      title={title}
+      subtitle={
+        usedBy.length ? (
+          <p className="muted">
+            Used by {usedBy.length} deck{usedBy.length === 1 ? "" : "s"} in this workspace.
+          </p>
+        ) : null
       }
       actions={
         <>
@@ -286,28 +295,22 @@ export function ThemeEditor() {
           </button>
         </>
       }
-    >
-      <h1>{title}</h1>
-      {usedBy.length ? (
-        <p className="muted">
-          Used by {usedBy.length} deck{usedBy.length === 1 ? "" : "s"} in this workspace.
-        </p>
-      ) : null}
-      {creating ? (
-        <label className="field">
-          <span>Name of the library theme</span>
-          <input
-            value={newName}
-            onChange={(event) => setNewName(event.target.value.trim())}
-            aria-invalid={nameProblem ? "true" : undefined}
-            pattern="[a-z0-9-]{1,60}"
-            title="Lowercase letters, digits and dashes"
-          />
-        </label>
-      ) : null}
-      {saveError ? <ErrorNotice error={saveError} /> : null}
-      <div className="theme-editor">
-        <section className="theme-source">
+      notices={saveError ? <ErrorNotice error={saveError} /> : null}
+      inspectorLabel="Theme inspector"
+      inspector={
+        <div className="theme-source">
+          {creating ? (
+            <label className="field">
+              <span>Name of the library theme</span>
+              <input
+                value={newName}
+                onChange={(event) => setNewName(event.target.value.trim())}
+                aria-invalid={nameProblem ? "true" : undefined}
+                pattern="[a-z0-9-]{1,60}"
+                title="Lowercase letters, digits and dashes"
+              />
+            </label>
+          ) : null}
           <div role="tablist" className="tabs">
             <button
               type="button"
@@ -356,43 +359,45 @@ export function ThemeEditor() {
               <CodeEditor value={source} onChange={setSource} language="css" label="CSS" />
             </div>
           )}
-        </section>
-        <section className="theme-preview" aria-label="Sample slides">
-          {previewError ? <ErrorNotice error={previewError} /> : null}
-          {html ? (
-            <iframe title="Theme preview" sandbox="" srcDoc={html} data-testid="theme-preview" />
-          ) : (
-            <p>Rendering samples…</p>
-          )}
-        </section>
-      </div>
-      {copying ? (
-        <SaveAsCopy
-          initial={`${scope === "deck" ? "deck" : name}-copy`}
-          source={source}
-          onClose={() => setCopying(false)}
-          onSaved={(doc) => {
-            setCopying(false);
-            leaving.current = true;
-            void queryClient.invalidateQueries({ queryKey: ["workspace"] });
-            navigate(themePath("library", doc.ref.name));
-          }}
-        />
-      ) : null}
-      {blocker.state === "blocked" ? (
-        <dialog open className="dialog" aria-labelledby="leave-title">
-          <h2 id="leave-title">Leave without saving?</h2>
-          <p>Your changes to this theme are not saved.</p>
-          <div className="actions">
-            <button type="button" className="danger" onClick={() => blocker.proceed()}>
-              Discard changes
-            </button>
-            <button type="button" onClick={() => blocker.reset()}>
-              Stay
-            </button>
-          </div>
-        </dialog>
-      ) : null}
-    </Shell>
+        </div>
+      }
+      stageLabel="Sample slides"
+      stageNotices={previewError ? <ErrorNotice error={previewError} /> : null}
+      previewHtml={html}
+      previewTitle="Theme preview"
+      previewTestId="theme-preview"
+      previewEmpty={<p>Rendering samples…</p>}
+      dialogs={
+        <>
+          {copying ? (
+            <SaveAsCopy
+              initial={`${scope === "deck" ? "deck" : name}-copy`}
+              source={source}
+              onClose={() => setCopying(false)}
+              onSaved={(doc) => {
+                setCopying(false);
+                leaving.current = true;
+                void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+                navigate(themePath("library", doc.ref.name));
+              }}
+            />
+          ) : null}
+          {blocker.state === "blocked" ? (
+            <dialog open className="dialog" aria-labelledby="leave-title">
+              <h2 id="leave-title">Leave without saving?</h2>
+              <p>Your changes to this theme are not saved.</p>
+              <div className="actions">
+                <button type="button" className="danger" onClick={() => blocker.proceed()}>
+                  Discard changes
+                </button>
+                <button type="button" onClick={() => blocker.reset()}>
+                  Stay
+                </button>
+              </div>
+            </dialog>
+          ) : null}
+        </>
+      }
+    />
   );
 }

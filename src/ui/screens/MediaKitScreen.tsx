@@ -27,6 +27,7 @@ import {
 } from "../api";
 import { BlueprintEditor } from "./BlueprintEditor";
 import { ChromeSection, OverviewSection, TemplatesSection, ThemesSection } from "./KitSections";
+import { KitStageLayout } from "./KitStageLayout";
 import { CodeEditor } from "./MarkdownEditor";
 import { kitPath } from "./MediaKitsScreen";
 import { ErrorNotice, Shell } from "./Shell";
@@ -76,8 +77,12 @@ export function MediaKitScreen() {
     enabled: !creating,
   });
 
-  const [source, setSource] = useState<string | null>(null);
-  const [saved, setSaved] = useState<{ source: string; hash: string } | null>(null);
+  const [source, setSource] = useState<string | null>(
+    () => kit.data?.source ?? (creating ? groupYaml(starterGroup(PLACEHOLDER)) : null),
+  );
+  const [saved, setSaved] = useState<{ source: string; hash: string } | null>(() =>
+    kit.data ? { source: kit.data.source, hash: kit.data.hash } : null,
+  );
   const [rawEdited, setRawEdited] = useState(false);
   const [section, setSection] = useState<SectionName>("Overview");
   const [newName, setNewName] = useState("");
@@ -270,12 +275,13 @@ export function MediaKitScreen() {
       : null;
 
   return (
-    <Shell
+    <KitStageLayout
       crumb={
         <>
           <Link to="/kits/media">Media kits</Link> · {title}
         </>
       }
+      title={title}
       actions={
         <>
           {creating ? <DraftKitButton kind="group" /> : null}
@@ -323,28 +329,31 @@ export function MediaKitScreen() {
           )}
         </>
       }
-    >
-      <h1>{title}</h1>
-      {builtIn ? (
-        <p className="warning" data-testid="builtin-note">
-          This kit is built in and read-only. Your changes are saved as a copy in your library.
-        </p>
-      ) : null}
-      {renamedFrom && renamedFrom.decks.length ? (
-        <div className="warning" role="status" data-testid="rename-result">
-          <p>
-            {renamedFrom.decks.length} deck(s) use <code>{renamedFrom.name}</code> — they won't load until
-            updated:
-          </p>
-          <DeckNames ids={renamedFrom.decks} titles={titles} />
-        </div>
-      ) : null}
-      {kit.data?.invalid ? (
-        <p className="warning">The file on disk doesn't validate: {kit.data.invalid}</p>
-      ) : null}
-      {saveError ? <ErrorNotice error={saveError} /> : null}
-      <div className="kit-layout">
-        <section>
+      notices={
+        <>
+          {builtIn ? (
+            <p className="warning" data-testid="builtin-note">
+              This kit is built in and read-only. Your changes are saved as a copy in your library.
+            </p>
+          ) : null}
+          {renamedFrom && renamedFrom.decks.length ? (
+            <div className="warning" role="status" data-testid="rename-result">
+              <p>
+                {renamedFrom.decks.length} deck(s) use <code>{renamedFrom.name}</code> — they won't load until
+                updated:
+              </p>
+              <DeckNames ids={renamedFrom.decks} titles={titles} />
+            </div>
+          ) : null}
+          {kit.data?.invalid ? (
+            <p className="warning">The file on disk doesn't validate: {kit.data.invalid}</p>
+          ) : null}
+          {saveError ? <ErrorNotice error={saveError} /> : null}
+        </>
+      }
+      inspectorLabel="Media kit inspector"
+      inspector={
+        <div className="kit-inspector-sections">
           <div role="tablist" className="tabs">
             {SECTIONS.map((name) => (
               <button
@@ -426,75 +435,79 @@ export function MediaKitScreen() {
           ) : (
             <ChromeSection group={group} onChange={onForm} problems={problems} />
           )}
-        </section>
-        <section className="kit-preview" aria-label="Sample deck">
-          <h2>Sample deck</h2>
-          {previewErrors.length ? (
-            <ul className="inline-problems" data-testid="preview-errors">
-              {previewErrors.map((error) => (
-                <li key={error}>{error}</li>
-              ))}
-            </ul>
+        </div>
+      }
+      stageLabel="Sample deck"
+      stageNotices={
+        previewErrors.length ? (
+          <ul className="inline-problems" data-testid="preview-errors">
+            {previewErrors.map((error) => (
+              <li key={error}>{error}</li>
+            ))}
+          </ul>
+        ) : null
+      }
+      previewHtml={html || null}
+      previewTitle="Media kit sample deck"
+      previewTestId="kit-preview"
+      previewEmpty={<p>Rendering the sample deck…</p>}
+      dialogs={
+        <>
+          {dialog ? (
+            <dialog open className="dialog" aria-labelledby="kit-dialog-title">
+              <h2 id="kit-dialog-title">{dialog === "copy" ? "Save as a copy" : `Rename ${routeName}`}</h2>
+              <label className="field">
+                <span>New kit name</span>
+                <input
+                  value={dialogName}
+                  onChange={(event) => setDialogName(event.target.value.trim())}
+                  autoFocus
+                />
+              </label>
+              {dialogName && dialogProblem && dialogName !== routeName ? (
+                <p className="inline-problems">{dialogProblem}</p>
+              ) : null}
+              {dialog === "rename" && kit.data?.usedBy.length ? (
+                <div className="warning" data-testid="rename-warning">
+                  <p>
+                    {kit.data.usedBy.length} deck(s) use <code>{routeName}</code> — they won't load until
+                    updated:
+                  </p>
+                  <DeckNames ids={kit.data.usedBy} titles={titles} />
+                </div>
+              ) : null}
+              <p className="muted">Template names are renamed to start with the new name.</p>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={Boolean(dialogProblem) || saving}
+                  onClick={() => void (dialog === "copy" ? saveCopy(dialogName) : rename(dialogName))}
+                >
+                  {dialog === "copy" ? "Save copy" : "Rename kit"}
+                </button>
+                <button type="button" onClick={() => setDialog(null)}>
+                  Cancel
+                </button>
+              </div>
+            </dialog>
           ) : null}
-          {html ? (
-            <iframe title="Media kit sample deck" sandbox="" srcDoc={html} data-testid="kit-preview" />
-          ) : (
-            <p>Rendering the sample deck…</p>
-          )}
-        </section>
-      </div>
-      {dialog ? (
-        <dialog open className="dialog" aria-labelledby="kit-dialog-title">
-          <h2 id="kit-dialog-title">{dialog === "copy" ? "Save as a copy" : `Rename ${routeName}`}</h2>
-          <label className="field">
-            <span>New kit name</span>
-            <input
-              value={dialogName}
-              onChange={(event) => setDialogName(event.target.value.trim())}
-              autoFocus
-            />
-          </label>
-          {dialogName && dialogProblem && dialogName !== routeName ? (
-            <p className="inline-problems">{dialogProblem}</p>
+          {blocker.state === "blocked" ? (
+            <dialog open className="dialog" aria-labelledby="leave-title">
+              <h2 id="leave-title">Leave without saving?</h2>
+              <p>Your media kit changes are not saved.</p>
+              <div className="actions">
+                <button type="button" className="danger" onClick={() => blocker.proceed()}>
+                  Discard changes
+                </button>
+                <button type="button" onClick={() => blocker.reset()}>
+                  Stay
+                </button>
+              </div>
+            </dialog>
           ) : null}
-          {dialog === "rename" && kit.data?.usedBy.length ? (
-            <div className="warning" data-testid="rename-warning">
-              <p>
-                {kit.data.usedBy.length} deck(s) use <code>{routeName}</code> — they won't load until updated:
-              </p>
-              <DeckNames ids={kit.data.usedBy} titles={titles} />
-            </div>
-          ) : null}
-          <p className="muted">Template names are renamed to start with the new name.</p>
-          <div className="actions">
-            <button
-              type="button"
-              className="primary"
-              disabled={Boolean(dialogProblem) || saving}
-              onClick={() => void (dialog === "copy" ? saveCopy(dialogName) : rename(dialogName))}
-            >
-              {dialog === "copy" ? "Save copy" : "Rename kit"}
-            </button>
-            <button type="button" onClick={() => setDialog(null)}>
-              Cancel
-            </button>
-          </div>
-        </dialog>
-      ) : null}
-      {blocker.state === "blocked" ? (
-        <dialog open className="dialog" aria-labelledby="leave-title">
-          <h2 id="leave-title">Leave without saving?</h2>
-          <p>Your media kit changes are not saved.</p>
-          <div className="actions">
-            <button type="button" className="danger" onClick={() => blocker.proceed()}>
-              Discard changes
-            </button>
-            <button type="button" onClick={() => blocker.reset()}>
-              Stay
-            </button>
-          </div>
-        </dialog>
-      ) : null}
-    </Shell>
+        </>
+      }
+    />
   );
 }
