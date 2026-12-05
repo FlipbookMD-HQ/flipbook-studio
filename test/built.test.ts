@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -35,6 +36,45 @@ describe.skipIf(!built)("built server", () => {
       expect(bundle.headers.get("content-type")).toContain("javascript");
     } finally {
       child.kill();
+    }
+  });
+
+  it("starts in --team mode, serves UI, and reports setupRequired on /api/auth/session", async () => {
+    const configDir = mkdtempSync(path.join(os.tmpdir(), "studio-built-team-"));
+    const child = spawn(process.execPath, [bin, "fixtures/ws", "--team", "--no-open", "--port", "4398"], {
+      cwd: root,
+      env: {
+        ...process.env,
+        FLIPBOOK_HOME: path.join(root, "fixtures/library"),
+        FLIPBOOK_STUDIO_CONFIG_DIR: configDir,
+      },
+    });
+    try {
+      const url = await new Promise<string>((resolve, reject) => {
+        let output = "";
+        child.stdout.on("data", (chunk) => {
+          output += chunk;
+          const match = /URL: +(http:\/\/127\.0\.0\.1:\d+\/)/.exec(output);
+          if (match?.[1]) resolve(match[1]);
+        });
+        child.once("exit", (code) => reject(new Error(`exited ${code}: ${output}`)));
+      });
+      const res = await fetch(url);
+      expect(res.status).toBe(200);
+      const sessionRes = await fetch(new URL("/api/auth/session", url));
+      expect(sessionRes.status).toBe(200);
+      expect(await sessionRes.json()).toEqual({
+        mode: "team",
+        setupRequired: true,
+        user: null,
+        csrfToken: null,
+      });
+      const wsRes = await fetch(new URL("/api/workspace", url));
+      expect(wsRes.status).toBe(409);
+      expect((await wsRes.json()).error.code).toBe("AUTH_SETUP_REQUIRED");
+    } finally {
+      child.kill();
+      rmSync(configDir, { recursive: true, force: true });
     }
   });
 

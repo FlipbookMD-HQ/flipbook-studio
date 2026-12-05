@@ -1,15 +1,9 @@
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import {
-  LOCAL_AI_PROVIDER,
-  type AiProvider,
-  type AiTask,
-  type SettingsView,
-  type Usage,
-} from "../shared/api";
+import { LOCAL_AI_PROVIDER, type AiProvider, type AiTask, type Usage } from "../shared/api";
 import { modelId, paidModel } from "../shared/taskModels";
-import { getSettings, type AiEvent } from "./api";
+import { getSettings, isMemberSettings, type AiEvent, type AnySettingsView } from "./api";
 
 /**
  * Where an AI task runs, from settings (US-19, US-24): its own model, else the local default.
@@ -18,9 +12,20 @@ import { getSettings, type AiEvent } from "./api";
  * can't run: a local task without a local model.
  */
 export function taskTarget(
-  settings: SettingsView | undefined,
+  settings: AnySettingsView | undefined,
   task: AiTask,
 ): { model: string; provider: AiProvider | null; removed: string | null } | null {
+  if (settings && isMemberSettings(settings)) {
+    const entry = settings.tasks[task];
+    if (!entry.configured || !entry.model) return null;
+    return {
+      model: entry.model,
+      provider: entry.paid
+        ? { id: entry.label, label: entry.label, kind: "openai-compatible" }
+        : { ...LOCAL_AI_PROVIDER },
+      removed: null,
+    };
+  }
   const llm = settings?.llm ?? null;
   const chosen = llm ? llm.taskModels?.[task] : settings?.paidTaskModels?.[task];
   const paid = paidModel(chosen);
@@ -44,15 +49,17 @@ export function taskTarget(
  */
 export function useLlmStatus() {
   const settings = useQuery({ queryKey: ["settings"], queryFn: getSettings, staleTime: 30_000 });
-  const llm = settings.data?.llm ?? null;
+  const data = settings.data;
+  const memberView = data && isMemberSettings(data) ? data : null;
+  const llm = data && !isMemberSettings(data) ? data.llm : null;
   return {
     loading: settings.isPending,
-    configured: Boolean(llm?.baseUrl && llm.model),
+    configured: memberView ? memberView.aiAvailable : Boolean(llm?.baseUrl && llm.model),
     llm,
     /** The model an AI task runs on: its own (US-19), else the default; null when it can't run. */
-    modelFor: (task: AiTask) => taskTarget(settings.data, task)?.model ?? null,
+    modelFor: (task: AiTask) => taskTarget(data, task)?.model ?? null,
     /** US-24: the model and provider an AI task runs on, or null. */
-    targetFor: (task: AiTask) => taskTarget(settings.data, task),
+    targetFor: (task: AiTask) => taskTarget(data, task),
   };
 }
 
