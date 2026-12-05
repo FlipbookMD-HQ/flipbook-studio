@@ -11,7 +11,7 @@ import {
   previewSlide,
   saveSlide,
 } from "../api";
-import type { ApiError, DeckDetail, SlideDraft, Violation } from "../../shared/api";
+import type { ApiError, DeckDetail, SlideDraft, Version, Violation } from "../../shared/api";
 import { altFromPath, hasImage, imageInsertion, imageLine, replaceFirstImage } from "../images";
 import { AiPanel } from "./AiPanel";
 import { ChatPanel } from "./ChatPanel";
@@ -30,6 +30,7 @@ import { SlideFilmstrip } from "./SlideFilmstrip";
 import { SpeakerNotesDrawer } from "./SpeakerNotesDrawer";
 import { StageCanvas, STAGE_ASPECTS, type ZoomMode } from "./StageCanvas";
 import { ToolRail, type StudioToolId } from "./ToolRail";
+import { VersionCompareStage } from "./VersionCompareStage";
 import { ViolationsPanel, violationsFor } from "./Violations";
 
 // Keep preview debounce well under the 300 ms interactive budget (tech-spec § Flow 1).
@@ -94,6 +95,7 @@ export function DeckStudioScreen() {
   // Stage & studio shell state (kept alive across slide and tool switches).
   const [activeTool, setActiveTool] = useState<StudioToolId | null>("write");
   const [notesOpen, setNotesOpen] = useState(false);
+  const [compare, setCompare] = useState<{ from: string; to: string; versions: Version[] } | null>(null);
   const [zoom, setZoom] = useState<ZoomMode>("fit");
   const [aspectOverride, setAspectOverride] = useState<string | null>(null);
   const [blockedHint, setBlockedHint] = useState<string | null>(null);
@@ -685,6 +687,9 @@ export function DeckStudioScreen() {
                         });
                       }
                     }}
+                    onCompare={(from, to, versionsList) => {
+                      setCompare({ from, to, versions: versionsList });
+                    }}
                   />
                 </div>
 
@@ -720,7 +725,26 @@ export function DeckStudioScreen() {
           />
 
           <div className="studio-center">
-            {isGrid ? (
+            {compare ? (
+              <VersionCompareStage
+                deckId={data.id}
+                deckKind={data.kind}
+                versions={compare.versions}
+                initialFrom={compare.from}
+                initialTo={compare.to}
+                blocked={dirty || saving ? "Save or discard your edits first" : null}
+                onClose={() => setCompare(null)}
+                onRestored={(result) => {
+                  setCompare(null);
+                  loadedFor.current = null;
+                  if (result.slideId !== slideId) {
+                    navigate(`/decks/${id}/slides/${encodeURIComponent(result.slideId)}`, {
+                      replace: true,
+                    });
+                  }
+                }}
+              />
+            ) : isGrid ? (
               <DeckGridOverview
                 slides={data.slides}
                 violations={violations}

@@ -117,11 +117,13 @@ import { GitRunner } from "./history/git.js";
 import { DeckHistoryService, gitFailure } from "./history/versions.js";
 // US-26: restore a whole deck from a version.
 import { DeckRestorer } from "./history/restore.js";
-import { RestoreParamsSchema, RestoreRequestSchema } from "../shared/api.js";
+import { CompareQuerySchema, RestoreParamsSchema, RestoreRequestSchema } from "../shared/api.js";
 import type { DeckEntry } from "./workspace.js";
 // US-27: a past version's slides, their previews and files, and restoring one slide.
 import { VersionCopies } from "./history/copies.js";
 import { VersionSlides } from "./history/slides.js";
+// US-28: compare two deck versions side by side.
+import { compareDeckVersions } from "./history/compare.js";
 
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
 /** Room for multipart boundaries and headers around an 8 MB image. */
@@ -622,6 +624,24 @@ export function createApp(options: AppOptions) {
       history: journal.history(deck, actorKey(c)),
       ...result,
     });
+  });
+  // US-28: live saved-slide HTML preview (for Compare's "now" side) and two-version comparison.
+  api.get("/decks/:id/slides/:slideId{.+}/preview", async (c) => {
+    const { html } = await previewSlide(options.workspace, c.req.param("id"), c.req.param("slideId"), null);
+    return c.body(html, 200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": VERSION_PREVIEW_CSP,
+      "Cache-Control": "no-store",
+    });
+  });
+  api.get("/decks/:id/compare", async (c) => {
+    const { from, to } = CompareQuerySchema.parse(c.req.query());
+    const deck = await findDeck(options.workspace, c.req.param("id"));
+    return c.json(
+      await withGit(() =>
+        compareDeckVersions(deck, c.req.param("id"), from, to, { versions, copies: versionCopies }),
+      ),
+    );
   });
   // US-16: deck images.
   // US-18: start a deck from an uploaded file.

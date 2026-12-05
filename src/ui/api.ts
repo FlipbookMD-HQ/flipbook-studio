@@ -5,6 +5,7 @@ import {
   UploadAssetResponseSchema,
   type CreateDeckRequest,
   type PatchDeckRequest,
+  DeckComparisonSchema,
   DeckDetailSchema,
   AddSlideResponseSchema,
   ExportJobSchema,
@@ -606,8 +607,8 @@ export const getVersionView = (deckId: string, sha: string) =>
   apiFetch(`${deckUrl(deckId)}/versions/${encodeURIComponent(sha)}`, VersionViewResponseSchema);
 const versionSlideUrl = (deckId: string, sha: string, slideId: string) =>
   `${deckUrl(deckId)}/versions/${encodeURIComponent(sha)}/slides/${encodeURIComponent(slideId)}`;
-export async function getVersionPreview(deckId: string, sha: string, slideId: string): Promise<string> {
-  const response = await fetch(`${versionSlideUrl(deckId, sha, slideId)}/preview`, {
+async function fetchHtmlPreview(url: string): Promise<string> {
+  const response = await fetch(url, {
     headers: buildHeaders("GET"),
   });
   if (!response.ok) {
@@ -620,7 +621,18 @@ export async function getVersionPreview(deckId: string, sha: string, slideId: st
   }
   return response.text();
 }
+export const getVersionPreview = (deckId: string, sha: string, slideId: string): Promise<string> =>
+  fetchHtmlPreview(`${versionSlideUrl(deckId, sha, slideId)}/preview`);
+export const getLiveSlidePreview = (deckId: string, slideId: string): Promise<string> =>
+  fetchHtmlPreview(`${deckUrl(deckId)}/slides/${encodeURIComponent(slideId)}/preview`);
 export const restoreSlide = (deckId: string, sha: string, slideId: string) =>
   apiFetch(`${versionSlideUrl(deckId, sha, slideId)}/restore`, SlideRestoreResponseSchema, {
     method: "POST",
   });
+
+// US-28: compare two deck versions side by side.
+export const compareVersions = (deckId: string, from: string, to = "now") =>
+  apiFetch(
+    `${deckUrl(deckId)}/compare?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+    DeckComparisonSchema,
+  );
