@@ -67,18 +67,19 @@ export function SettingsScreen() {
   const auth = useAuth();
   const isTeamAdmin = auth?.session?.mode === "team" && auth.session.user?.role === "admin";
   const isTeamMember = auth?.session?.mode === "team" && auth.session.user?.role === "member";
+  const isTeamViewer = auth?.session?.mode === "team" && auth.session.user?.role === "viewer";
   const [tab, setTab] = useState<"ai" | "team">(() =>
     isTeamAdmin && typeof window !== "undefined" && window.location.hash === "#team" ? "team" : "ai",
   );
   const queryClient = useQueryClient();
-  const settings = useQuery({ queryKey: ["settings"], queryFn: getSettings });
+  const settings = useQuery({ queryKey: ["settings"], queryFn: getSettings, enabled: !isTeamViewer });
   // US-25: session token totals, fresh each time Settings opens.
   const usage = useQuery({
     queryKey: ["usage"],
     queryFn: getUsage,
     staleTime: 0,
     refetchOnMount: "always",
-    enabled: !isTeamMember,
+    enabled: !isTeamMember && !isTeamViewer,
   });
   const [baseUrl, setBaseUrl] = useState("");
   const [preset, setPreset] = useState<PresetId>("ollama");
@@ -226,6 +227,22 @@ export function SettingsScreen() {
     }
   };
 
+  if (isTeamViewer) {
+    return (
+      <Shell crumb="Settings">
+        <section className="settings" data-testid="viewer-settings-notice">
+          <header className="settings-head">
+            <div>
+              <h1>Settings</h1>
+              <p className="muted">
+                Viewers have read-only access and cannot view or change workspace settings.
+              </p>
+            </div>
+          </header>
+        </section>
+      </Shell>
+    );
+  }
   if (settings.isPending) return <Shell crumb="Settings">Loading settings…</Shell>;
   if (settings.isError)
     return (

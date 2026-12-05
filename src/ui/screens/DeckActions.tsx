@@ -30,6 +30,7 @@ export function DeckActions({
   deckId,
   slideIndex,
   disabled,
+  readOnly,
   undoBlocked,
   onUndo,
   onRestored,
@@ -38,6 +39,7 @@ export function DeckActions({
   deckId: string;
   slideIndex: number;
   disabled?: boolean;
+  readOnly?: boolean;
   /** Why Undo and Redo are disabled right now (unsaved edits), if they are. */
   undoBlocked?: string | null;
   onUndo?: (result: UndoResponse) => void;
@@ -94,13 +96,17 @@ export function DeckActions({
 
   return (
     <>
-      <UndoControls deckId={deckId} blocked={undoBlocked} onChanged={onUndo} />
-      <HistoryControl
-        deckId={deckId}
-        blocked={undoBlocked}
-        onRestored={onRestored}
-        onSlideRestored={onSlideRestored}
-      />
+      {readOnly ? null : (
+        <>
+          <UndoControls deckId={deckId} blocked={undoBlocked} onChanged={onUndo} />
+          <HistoryControl
+            deckId={deckId}
+            blocked={undoBlocked}
+            onRestored={onRestored}
+            onSlideRestored={onSlideRestored}
+          />
+        </>
+      )}
       <div className="present-split" ref={menuRef}>
         <button type="button" onClick={() => void present("both", slideIndex)} disabled={disabled}>
           Present

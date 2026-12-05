@@ -53,6 +53,7 @@ export function SlideFilmstrip({
   violations,
   currentId,
   locked,
+  readOnly = false,
   onSelect,
   onBlockedSwitch,
   onChanged,
@@ -61,6 +62,7 @@ export function SlideFilmstrip({
   violations: Violation[];
   currentId: string;
   locked: boolean;
+  readOnly?: boolean;
   onSelect: (slideId: string) => void;
   onBlockedSwitch?: () => void;
   onChanged: (slideId: string) => void;
@@ -74,7 +76,7 @@ export function SlideFilmstrip({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
   const current = deck.slides.find((slide) => slide.id === currentId);
-  const disabled = locked || busy;
+  const disabled = locked || busy || readOnly;
   const lockedReason = locked ? "Save or discard your changes first." : undefined;
 
   function apply(result: StructureResponse, nextIndex: number) {
@@ -169,20 +171,22 @@ export function SlideFilmstrip({
           </SortableContext>
         </DndContext>
       </div>
-      <div className="filmstrip-actions">
-        <button type="button" disabled={disabled} title={lockedReason} onClick={add}>
-          Add slide after
-        </button>
-        <button
-          type="button"
-          className="danger"
-          disabled={disabled || last}
-          title={last ? "A deck needs at least one slide." : lockedReason}
-          onClick={() => setConfirming(true)}
-        >
-          Delete slide
-        </button>
-      </div>
+      {readOnly ? null : (
+        <div className="filmstrip-actions">
+          <button type="button" disabled={disabled} title={lockedReason} onClick={add}>
+            Add slide after
+          </button>
+          <button
+            type="button"
+            className="danger"
+            disabled={disabled || last}
+            title={last ? "A deck needs at least one slide." : lockedReason}
+            onClick={() => setConfirming(true)}
+          >
+            Delete slide
+          </button>
+        </div>
+      )}
       {locked ? (
         <p className="hint filmstrip-lock-hint" data-testid="filmstrip-lock-hint">
           {lockedReason}

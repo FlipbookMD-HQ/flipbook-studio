@@ -79,7 +79,10 @@ import {
   type AuthLoginResponse,
   type AuthMePatchRequest,
   type AuthSetupRequest,
+  TeamDeckAccessResponseSchema,
   TeamUsersResponseSchema,
+  UpdateDeckAccessResponseSchema,
+  type DeckAccessRule,
   TeamUserViewSchema,
   type CreateTeamUserRequest,
   type UpdateTeamUserRequest,
@@ -404,6 +407,12 @@ export const updateAuthMe = (request: AuthMePatchRequest) =>
   });
 
 export const getTeamUsers = () => apiFetch("/api/team/users", TeamUsersResponseSchema);
+export const getDeckAccess = () => apiFetch("/api/auth/decks/access", TeamDeckAccessResponseSchema);
+export const updateDeckAccess = (deckId: string, rule: DeckAccessRule) =>
+  apiFetch(`/api/auth/decks/${encodeURIComponent(deckId)}/access`, UpdateDeckAccessResponseSchema, {
+    method: "PUT",
+    body: JSON.stringify(rule),
+  });
 export const createTeamUser = (request: CreateTeamUserRequest) =>
   apiFetch("/api/team/users", z.object({ user: TeamUserViewSchema }), {
     method: "POST",
