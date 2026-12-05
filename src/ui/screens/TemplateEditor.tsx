@@ -15,6 +15,7 @@ import {
 } from "../../shared/templateFields";
 import { ApiRequestError, createKit, getKit, getWorkspace, previewKit, updateKit } from "../api";
 import { GridEditor } from "./GridEditor";
+import { KitCompareStage } from "./KitCompareStage";
 import {
   KitHistoryDrawer,
   KitPreviewBanner,
@@ -105,6 +106,7 @@ export function TemplateEditor() {
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [saving, setSaving] = useState(false);
   const [historyPreview, setHistoryPreview] = useState<KitHistoryPreview | null>(null);
+  const [comparingFrom, setComparingFrom] = useState<string | null>(null);
   const leaving = useRef(false);
   const location = useLocation();
   const draft = existing ? null : kitDraftOf(location);
@@ -307,7 +309,14 @@ export function TemplateEditor() {
           deckId={existing?.deckId}
           hasUnsavedEdits={dirty}
           previewing={historyPreview}
-          onPreview={setHistoryPreview}
+          onPreview={(preview) => {
+            setComparingFrom(null);
+            setHistoryPreview(preview);
+          }}
+          onCompare={(sha) => {
+            setHistoryPreview(null);
+            setComparingFrom(sha);
+          }}
           onRestored={(doc) => {
             const loaded = fieldsOf(doc.parsed);
             if (loaded) {
@@ -442,18 +451,44 @@ export function TemplateEditor() {
           )}
         </div>
       }
-      stageLabel="Template preview"
+      stageLabel={comparingFrom ? "Compare versions" : "Template preview"}
       stageNotices={
-        <>
-          {historyPreview ? (
-            <KitPreviewBanner previewing={historyPreview} onExit={() => setHistoryPreview(null)} />
-          ) : null}
-          {previewErrors.length ? (
-            <p className="warning" role="status">
-              {previewErrors.join(" ")}
-            </p>
-          ) : null}
-        </>
+        comparingFrom ? null : (
+          <>
+            {historyPreview ? (
+              <KitPreviewBanner previewing={historyPreview} onExit={() => setHistoryPreview(null)} />
+            ) : null}
+            {previewErrors.length ? (
+              <p className="warning" role="status">
+                {previewErrors.join(" ")}
+              </p>
+            ) : null}
+          </>
+        )
+      }
+      stageContent={
+        comparingFrom && existing?.scope === "library" ? (
+          <KitCompareStage
+            kind="template"
+            name={existing.name}
+            initialFrom={comparingFrom}
+            hasUnsavedEdits={dirty}
+            onClose={() => setComparingFrom(null)}
+            onRestored={(doc) => {
+              const loaded = fieldsOf(doc.parsed);
+              if (loaded) {
+                setFields(loaded);
+                setOriginal(loaded);
+              }
+              setBaseHash(doc.hash);
+              queryClient.setQueryData(
+                ["kit", "template", existing?.scope, existing?.deckId, existing?.name],
+                doc,
+              );
+              void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+            }}
+          />
+        ) : undefined
       }
       previewHtml={historyPreview ? historyPreview.html : html}
       previewTitle="Template preview"

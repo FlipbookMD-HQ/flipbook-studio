@@ -4419,3 +4419,73 @@ a.button.primary:active,
     grid-template-columns: 1fr;
   }
 }
+
+/* US-35: library kit comparison stage */
+.kit-compare-stage {
+  width: 100%;
+  max-width: 1120px;
+}
+.kit-compare-body {
+  display: grid;
+  gap: 1rem;
+}
+.kit-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1.4rem);
+  gap: 4px;
+  width: 7.5rem;
+  padding: 6px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.kit-compare-grid-cell {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.kit-compare-grid-cell.active {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.kit-compare-flow-wrap {
+  padding: 0.5rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.kit-compare-flow {
+  margin: 0;
+}
+.kit-compare-diff-section h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+}
+.kit-compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.kit-compare-table th,
+.kit-compare-table td {
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.kit-compare-table th {
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--bg);
+}
+.kit-compare-row-changed {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.kit-compare-source-diff {
+  min-width: 0;
+}

@@ -1119,6 +1119,49 @@ export const CompareQuerySchema = z.object({
   to: CompareEndpointSchema.default("now"),
 });
 
+// US-35: compare two library kit versions side by side (tech-spec D53).
+export const KitDiffStatusSchema = z.enum(["same", "changed", "added", "removed"]);
+export type KitDiffStatus = z.infer<typeof KitDiffStatusSchema>;
+
+export const KitTokenDiffSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  selector: z.string(),
+  status: KitDiffStatusSchema,
+  before: z.string().nullable(),
+  after: z.string().nullable(),
+});
+export type KitTokenDiff = z.infer<typeof KitTokenDiffSchema>;
+
+export const KitFieldDiffSchema = z.object({
+  section: z.string(),
+  label: z.string(),
+  status: KitDiffStatusSchema,
+  before: z.string().nullable(),
+  after: z.string().nullable(),
+});
+export type KitFieldDiff = z.infer<typeof KitFieldDiffSchema>;
+
+export const KitComparisonSideSchema = z.object({
+  ref: VersionRefSchema,
+  version: KitVersionSchema.nullable(),
+  source: z.string(),
+  html: z.string(),
+  parsed: z.unknown().nullable(),
+});
+export type KitComparisonSide = z.infer<typeof KitComparisonSideSchema>;
+
+export const KitComparisonSchema = z.object({
+  kind: KitKindSchema,
+  name: z.string(),
+  left: KitComparisonSideSchema,
+  right: KitComparisonSideSchema.extend({ dirty: z.boolean() }),
+  identical: z.boolean(),
+  tokenDiffs: z.array(KitTokenDiffSchema),
+  structuralDiffs: z.array(KitFieldDiffSchema),
+});
+export type KitComparison = z.infer<typeof KitComparisonSchema>;
+
 // US-22, US-36: team mode authentication, users, RBAC & per-deck ACLs.
 export const CSRF_HEADER = "x-flipbook-csrf";
 export const SESSION_COOKIE = "flipbook_session";
