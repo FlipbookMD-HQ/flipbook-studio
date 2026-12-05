@@ -6,9 +6,13 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkExportDependencies } from "@flipbook-md/core";
+import { AuthStore } from "../src/server/auth/store.js";
+import { LoginRateLimiter } from "../src/server/auth/rate-limit.js";
 import type { ExportServices } from "../src/server/exports.js";
 import { encodeDeckId } from "../src/server/paths.js";
-import { headers, makeApp, tempDir } from "./helpers.js";
+import { SettingsStore } from "../src/server/settings.js";
+import { CSRF_HEADER, SESSION_COOKIE } from "../src/shared/api.js";
+import { PORT, headers, makeApp, tempDir } from "./helpers.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const talkFixture = path.resolve(here, "../fixtures/ws/blueprint-talk");
@@ -124,6 +128,120 @@ describe("POST /api/decks/:id/present", () => {
     await app.shutdown();
     expect(app.players.size).toBe(0);
     await expect(fetch(url)).rejects.toThrow();
+  });
+
+  it("serves same-origin /present/:deckId/* player and presenter assets", async () => {
+    const { app } = await setup();
+    const hostHeaders = { host: `127.0.0.1:${PORT}` };
+
+    const index = await app.request(`/present/${talk}/`, { headers: hostHeaders });
+    expect(index.status).toBe(200);
+    const indexHtml = await index.text();
+    expect(indexHtml).toContain(`/present/${talk}/styles.css`);
+    expect(indexHtml).toContain(`/present/${talk}/app.js`);
+    expect(indexHtml).toContain(`/present/${talk}/announcer`);
+
+    const announcer = await app.request(`/present/${talk}/announcer`, { headers: hostHeaders });
+    expect(announcer.status).toBe(200);
+    const announcerHtml = await announcer.text();
+    expect(announcerHtml).toContain(`href="/present/${talk}/"`);
+    expect(announcerHtml).toContain('id="up-next-slide"');
+    expect(announcerHtml).toContain('id="speaker-timer"');
+
+    const appJs = await (await app.request(`/present/${talk}/app.js`, { headers: hostHeaders })).text();
+    expect(appJs).toContain(`/present/${talk}/api/presentation`);
+    expect(appJs).toContain(`/present/${talk}/templates.css`);
+
+    const dataRes = await app.request(`/present/${talk}/api/presentation`, { headers: hostHeaders });
+    expect(dataRes.status).toBe(200);
+    const data = await dataRes.json();
+    expect(data.slides[1].title).toBe("Name the decision");
+
+    const templatesCss = await app.request(`/present/${talk}/templates.css`, { headers: hostHeaders });
+    expect(templatesCss.status).toBe(200);
+
+    const presentationCss = await app.request(`/present/${talk}/presentation.css`, { headers: hostHeaders });
+    expect(presentationCss.status).toBe(200);
+
+    const traversal = await app.request(`/present/${talk}/presentation-file/..%2F..%2Fsecret.txt`, {
+      headers: hostHeaders,
+    });
+    expect(traversal.status).toBe(403);
+
+    const postDenied = await app.request(`/present/${talk}/`, { method: "POST", headers: hostHeaders });
+    expect(postDenied.status).toBe(403);
+  });
+
+  it("returns same-origin URLs in team mode and requires a valid session cookie", async () => {
+    const root = await tempDir();
+    await fs.cp(talkFixture, path.join(root, "talk"), { recursive: true });
+    const cfgDir = await tempDir("team-present-cfg-");
+    const authStore = await AuthStore.open(cfgDir);
+    const settings = await SettingsStore.open(cfgDir, () => {});
+    const app = await makeApp(root, [], {
+      mode: "team",
+      host: "127.0.0.1",
+      authStore,
+      settings,
+      rateLimiter: new LoginRateLimiter(),
+    });
+    apps.push(app);
+
+    const unauthPresent = await app.request(`/present/${talk}/`, {
+      headers: { host: `127.0.0.1:${PORT}` },
+    });
+    expect(unauthPresent.status).toBe(409);
+
+    const setupRes = await app.request("/api/auth/setup", {
+      method: "POST",
+      headers: {
+        host: `127.0.0.1:${PORT}`,
+        origin: `http://127.0.0.1:${PORT}`,
+        "sec-fetch-site": "same-origin",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        username: "admin",
+        displayName: "Admin",
+        email: "admin@team.local",
+        password: "admin-password-123",
+      }),
+    });
+    expect(setupRes.status).toBe(201);
+    const cookie = setupRes.headers.get("set-cookie")!.match(new RegExp(`${SESSION_COOKIE}=([^;]+)`))![1]!;
+    const { csrfToken } = await setupRes.json();
+
+    const unauthAfterSetup = await app.request(`/present/${talk}/`, {
+      headers: { host: `127.0.0.1:${PORT}` },
+    });
+    expect(unauthAfterSetup.status).toBe(401);
+
+    const presentRes = await app.request(`/api/decks/${talk}/present`, {
+      method: "POST",
+      headers: {
+        host: `127.0.0.1:${PORT}`,
+        origin: `http://127.0.0.1:${PORT}`,
+        "sec-fetch-site": "same-origin",
+        cookie: `${SESSION_COOKIE}=${cookie}`,
+        [CSRF_HEADER]: csrfToken,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ slideIndex: 2 }),
+    });
+    expect(presentRes.status).toBe(200);
+    expect(await presentRes.json()).toEqual({
+      url: `/present/${talk}/?slide=3`,
+      announcerUrl: `/present/${talk}/announcer`,
+    });
+    expect(app.players.size).toBe(0);
+
+    const authedPlayer = await app.request(`/present/${talk}/`, {
+      headers: {
+        host: `127.0.0.1:${PORT}`,
+        cookie: `${SESSION_COOKIE}=${cookie}`,
+      },
+    });
+    expect(authedPlayer.status).toBe(200);
   });
 });
 

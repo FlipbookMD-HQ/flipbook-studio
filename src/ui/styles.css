@@ -530,13 +530,47 @@ button:disabled {
   margin-top: 0.35rem;
 }
 
-/* US-6: present and export */
+/* US-6, US-33: present and export */
 .topbar-actions {
   margin-left: auto;
   display: flex;
   gap: 0.5rem;
   align-items: center;
   position: relative;
+}
+.present-split {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+}
+.present-split > button:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.present-split > .present-menu-toggle {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 0;
+  padding-inline: 0.45rem;
+}
+.present-menu {
+  display: grid;
+  gap: 0.25rem;
+  width: max-content;
+  min-width: 13.5rem;
+  padding: 0.35rem;
+}
+.present-menu button[role="menuitem"] {
+  text-align: left;
+  border: 0;
+  background: transparent;
+  width: 100%;
+  padding: 0.45rem 0.65rem;
+  border-radius: 6px;
+}
+.present-menu button[role="menuitem"]:hover,
+.present-menu button[role="menuitem"]:focus-visible {
+  background: var(--bg);
 }
 .announcer-link {
   color: var(--accent);
