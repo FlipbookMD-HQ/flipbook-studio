@@ -59,7 +59,7 @@ import {
 import { deckAssets, deleteAsset, uploadAsset } from "./assets.js";
 import { StudioError } from "./errors.js";
 import { DeckJournal, KitJournal } from "./journal.js";
-import { LibraryKitHistoryService } from "./history/kits.js";
+import { LibraryKitHistoryService, compareLibraryKitVersions } from "./history/kits.js";
 import {
   checkApiRequest,
   checkHost,
@@ -787,6 +787,13 @@ export function createApp(options: AppOptions) {
     const kind = parseKind(c.req.param("kind"));
     const { sha } = RestoreParamsSchema.parse({ sha: c.req.param("sha") });
     return c.json(await withGit(() => kitVersions.view(kind, c.req.param("name"), sha)));
+  });
+  api.get("/kits/library/:kind/:name/compare", async (c) => {
+    const kind = parseKind(c.req.param("kind"));
+    const { from, to } = CompareQuerySchema.parse(c.req.query());
+    return c.json(
+      await withGit(() => compareLibraryKitVersions(kitVersions, kind, c.req.param("name"), from, to)),
+    );
   });
   api.post("/kits/library/:kind/:name/versions/:sha/restore", async (c) => {
     const kind = parseKind(c.req.param("kind"));

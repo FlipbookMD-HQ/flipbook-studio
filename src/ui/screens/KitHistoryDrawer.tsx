@@ -42,6 +42,7 @@ export interface KitHistoryDrawerProps {
   hasUnsavedEdits?: boolean;
   previewing?: KitHistoryPreview | null;
   onPreview?: (preview: KitHistoryPreview | null) => void;
+  onCompare?: (initialFrom: string) => void;
   onRestored?: (kit: KitDoc) => void;
 }
 
@@ -102,6 +103,7 @@ export function KitHistoryDrawer({
   hasUnsavedEdits = false,
   previewing = null,
   onPreview,
+  onCompare,
   onRestored,
 }: KitHistoryDrawerProps) {
   const [open, setOpen] = useState(false);
@@ -149,6 +151,10 @@ export function KitHistoryDrawer({
               hasUnsavedEdits={hasUnsavedEdits}
               previewing={previewing}
               onPreview={onPreview}
+              onCompare={(sha) => {
+                setOpen(false);
+                onCompare?.(sha);
+              }}
               onRestored={onRestored}
             />
           ) : null}
@@ -164,6 +170,7 @@ function LibraryKitHistoryBody({
   hasUnsavedEdits,
   previewing,
   onPreview,
+  onCompare,
   onRestored,
 }: {
   kind: KitKind;
@@ -171,6 +178,7 @@ function LibraryKitHistoryBody({
   hasUnsavedEdits: boolean;
   previewing: KitHistoryPreview | null;
   onPreview?: (preview: KitHistoryPreview | null) => void;
+  onCompare?: (initialFrom: string) => void;
   onRestored?: (kit: KitDoc) => void;
 }) {
   const queryClient = useQueryClient();
@@ -515,6 +523,16 @@ function LibraryKitHistoryBody({
                     >
                       {isPreviewing ? "Exit preview" : "Preview"}
                     </button>
+                    {onCompare ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onCompare(v.sha)}
+                        data-testid="kit-version-compare"
+                      >
+                        Compare
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="history-restore"

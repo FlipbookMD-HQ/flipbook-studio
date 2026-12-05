@@ -11,6 +11,7 @@ import {
   type CssToken,
 } from "../../shared/cssTokens";
 import { ApiRequestError, createKit, getKit, previewKit, updateKit } from "../api";
+import { KitCompareStage } from "./KitCompareStage";
 import {
   KitHistoryDrawer,
   KitPreviewBanner,
@@ -157,6 +158,7 @@ export function ThemeEditor() {
   const [copying, setCopying] = useState(false);
   const [saved, setSaved] = useState<string | null>(() => kit.data?.source ?? null);
   const [historyPreview, setHistoryPreview] = useState<KitHistoryPreview | null>(null);
+  const [comparingFrom, setComparingFrom] = useState<string | null>(null);
 
   useEffect(() => {
     if (kit.data) {
@@ -313,7 +315,14 @@ export function ThemeEditor() {
           deckId={deckId}
           hasUnsavedEdits={dirty}
           previewing={historyPreview}
-          onPreview={setHistoryPreview}
+          onPreview={(preview) => {
+            setComparingFrom(null);
+            setHistoryPreview(preview);
+          }}
+          onCompare={(sha) => {
+            setHistoryPreview(null);
+            setComparingFrom(sha);
+          }}
           onRestored={(doc) => {
             setSource(doc.source);
             setBaseHash(doc.hash);
@@ -389,14 +398,34 @@ export function ThemeEditor() {
           )}
         </div>
       }
-      stageLabel="Sample slides"
+      stageLabel={comparingFrom ? "Compare versions" : "Sample slides"}
       stageNotices={
-        <>
-          {historyPreview ? (
-            <KitPreviewBanner previewing={historyPreview} onExit={() => setHistoryPreview(null)} />
-          ) : null}
-          {previewError ? <ErrorNotice error={previewError} /> : null}
-        </>
+        comparingFrom ? null : (
+          <>
+            {historyPreview ? (
+              <KitPreviewBanner previewing={historyPreview} onExit={() => setHistoryPreview(null)} />
+            ) : null}
+            {previewError ? <ErrorNotice error={previewError} /> : null}
+          </>
+        )
+      }
+      stageContent={
+        comparingFrom && scope === "library" && name ? (
+          <KitCompareStage
+            kind="theme"
+            name={name}
+            initialFrom={comparingFrom}
+            hasUnsavedEdits={dirty}
+            onClose={() => setComparingFrom(null)}
+            onRestored={(doc) => {
+              setSource(doc.source);
+              setBaseHash(doc.hash);
+              setSaved(doc.source);
+              queryClient.setQueryData(["kit", "theme", scope, name], doc);
+              void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+            }}
+          />
+        ) : undefined
       }
       previewHtml={historyPreview ? historyPreview.html : html}
       previewTitle="Theme preview"

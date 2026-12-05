@@ -11,7 +11,21 @@ import {
   resolveKitPath,
   writeKit,
 } from "@flipbook-md/core";
-import type { GitAuthor, KitHistoryState, KitKind, KitVersion } from "../../shared/api.js";
+import type {
+  GitAuthor,
+  KitComparison,
+  KitComparisonSide,
+  KitDiffStatus,
+  KitFieldDiff,
+  KitHistoryState,
+  KitKind,
+  KitTokenDiff,
+  KitVersion,
+  VersionRef,
+} from "../../shared/api.js";
+import { asBlueprint, type Rules, type Step } from "../../shared/blueprintModel.js";
+import { parseTokens } from "../../shared/cssTokens.js";
+import { asGroup, type GroupTemplate } from "../../shared/groupModel.js";
 import { StudioError } from "../errors.js";
 import type { KitJournal } from "../journal.js";
 import { getKit, previewKit } from "../kits.js";
@@ -128,6 +142,171 @@ async function matchesTemplateOrGroupKind(
   } catch (error) {
     return { valid: false, kindMismatch: false, errorMessage: (error as Error).message };
   }
+}
+
+function diffStatus(before: string | null, after: string | null): KitDiffStatus {
+  if (before === null && after !== null) return "added";
+  if (before !== null && after === null) return "removed";
+  return before === after ? "same" : "changed";
+}
+
+function pushFieldDiff(
+  diffs: KitFieldDiff[],
+  section: string,
+  label: string,
+  before: string | null,
+  after: string | null,
+) {
+  if (before === null && after === null) return;
+  diffs.push({ section, label, status: diffStatus(before, after), before, after });
+}
+
+export function diffCssTokens(leftSource: string, rightSource: string): KitTokenDiff[] {
+  const leftTokens = parseTokens(leftSource);
+  const rightTokens = parseTokens(rightSource);
+  const leftById = new Map(leftTokens.map((t) => [t.id, t]));
+  const rightIds = new Set(rightTokens.map((t) => t.id));
+  const diffs: KitTokenDiff[] = [];
+
+  for (const r of rightTokens) {
+    const l = leftById.get(r.id);
+    diffs.push({
+      id: r.id,
+      name: r.name,
+      selector: r.selector,
+      status: diffStatus(l?.value ?? null, r.value),
+      before: l?.value ?? null,
+      after: r.value,
+    });
+  }
+  for (const l of leftTokens) {
+    if (rightIds.has(l.id)) continue;
+    diffs.push({
+      id: l.id,
+      name: l.name,
+      selector: l.selector,
+      status: "removed",
+      before: l.value,
+      after: null,
+    });
+  }
+  return diffs;
+}
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+const fmtScalar = (value: unknown): string | null =>
+  value === undefined || value === null ? null : String(value);
+
+function formatRules(rules: Rules | undefined): string | null {
+  if (!rules) return null;
+  const parts: string[] = [];
+  if (rules.template) parts.push(`template=${rules.template}`);
+  if (rules.max_chars !== undefined) parts.push(`max_chars=${rules.max_chars}`);
+  if (rules.max_items !== undefined) parts.push(`max_items=${rules.max_items}`);
+  if (rules.require?.length) parts.push(`require=[${rules.require.join(",")}]`);
+  if (rules.allow?.length) parts.push(`allow=[${rules.allow.join(",")}]`);
+  if (rules.forbid?.length) parts.push(`forbid=[${rules.forbid.join(",")}]`);
+  return parts.length ? parts.join(" · ") : "(no rules)";
+}
+
+function formatStep(step: Step | undefined): string | null {
+  if (!step) return null;
+  const target = step.any?.length ? step.any.join(" | ") : (step.type ?? "—");
+  const repeat =
+    step.repeat === undefined
+      ? "×1"
+      : typeof step.repeat === "number"
+        ? `×${step.repeat}`
+        : `${step.repeat.min ?? 0}–${step.repeat.max}`;
+  const extras = formatRules(step);
+  return extras && extras !== "(no rules)" ? `${target} (${repeat}) · ${extras}` : `${target} (${repeat})`;
+}
+
+function formatTemplate(tpl: GroupTemplate | undefined): string | null {
+  if (!tpl) return null;
+  const base = `col ${tpl.column}, row ${tpl.row}, ${tpl.width}×${tpl.height}`;
+  const attrs = [
+    tpl.align ? `align=${tpl.align}` : null,
+    tpl.role ? `role=${tpl.role}` : null,
+    tpl.layout ? `layout=${tpl.layout}` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return attrs ? `${base} (${attrs})` : base;
+}
+
+export function diffKitStructure(kind: KitKind, leftParsed: unknown, rightParsed: unknown): KitFieldDiff[] {
+  const diffs: KitFieldDiff[] = [];
+  if (kind === "template") {
+    const l = asRecord(leftParsed);
+    const r = asRecord(rightParsed);
+    for (const key of ["column", "row", "width", "height"] as const) {
+      pushFieldDiff(diffs, "grid", key, fmtScalar(l[key]), fmtScalar(r[key]));
+    }
+    for (const key of ["align", "role", "layout"] as const) {
+      pushFieldDiff(diffs, "placement", key, fmtScalar(l[key]), fmtScalar(r[key]));
+    }
+    return diffs;
+  }
+
+  if (kind === "blueprint") {
+    const l = asBlueprint(leftParsed) ?? { pages: [], types: {} };
+    const r = asBlueprint(rightParsed) ?? { pages: [], types: {} };
+    const typeNames = Array.from(new Set([...Object.keys(l.types), ...Object.keys(r.types)]));
+    for (const typeName of typeNames) {
+      pushFieldDiff(diffs, "types", typeName, formatRules(l.types[typeName]), formatRules(r.types[typeName]));
+    }
+    const maxPages = Math.max(l.pages.length, r.pages.length);
+    for (let i = 0; i < maxPages; i += 1) {
+      pushFieldDiff(diffs, "flow", `Step ${i + 1}`, formatStep(l.pages[i]), formatStep(r.pages[i]));
+    }
+    return diffs;
+  }
+
+  if (kind === "group") {
+    const l = asGroup(leftParsed);
+    const r = asGroup(rightParsed);
+    for (const key of ["name", "description", "style", "canvas"] as const) {
+      pushFieldDiff(diffs, "overview", key, fmtScalar(l?.[key]), fmtScalar(r?.[key]));
+    }
+    pushFieldDiff(diffs, "themes", "themes", l ? l.themes.join(", ") : null, r ? r.themes.join(", ") : null);
+    for (const key of ["counter", "header", "footer"] as const) {
+      const lv = l?.chrome?.[key] ? JSON.stringify(l.chrome[key]) : null;
+      const rv = r?.chrome?.[key] ? JSON.stringify(r.chrome[key]) : null;
+      pushFieldDiff(diffs, "chrome", key, lv, rv);
+    }
+    const tplNames = Array.from(
+      new Set([...Object.keys(l?.templates ?? {}), ...Object.keys(r?.templates ?? {})]),
+    );
+    for (const tplName of tplNames) {
+      pushFieldDiff(
+        diffs,
+        "templates",
+        tplName,
+        formatTemplate(l?.templates[tplName]),
+        formatTemplate(r?.templates[tplName]),
+      );
+    }
+    const lBp = l?.blueprint ?? { pages: [], types: {} };
+    const rBp = r?.blueprint ?? { pages: [], types: {} };
+    const typeNames = Array.from(new Set([...Object.keys(lBp.types), ...Object.keys(rBp.types)]));
+    for (const typeName of typeNames) {
+      pushFieldDiff(
+        diffs,
+        "blueprint",
+        `type:${typeName}`,
+        formatRules(lBp.types[typeName]),
+        formatRules(rBp.types[typeName]),
+      );
+    }
+    const maxPages = Math.max(lBp.pages.length, rBp.pages.length);
+    for (let i = 0; i < maxPages; i += 1) {
+      pushFieldDiff(diffs, "blueprint", `step:${i + 1}`, formatStep(lBp.pages[i]), formatStep(rBp.pages[i]));
+    }
+  }
+  return diffs;
 }
 
 export class LibraryKitHistoryService {
@@ -581,4 +760,76 @@ export class LibraryKitHistoryService {
       undo,
     };
   }
+
+  private async loadCompareEndpoint(
+    kind: KitKind,
+    name: string,
+    located: Extract<KitLocated, { kind: "repo" }>,
+    target: string,
+  ): Promise<KitComparisonSide & { dirty: boolean }> {
+    if (target === "now") {
+      const source = await fs.readFile(located.kitPath, "utf8");
+      const check = await matchesTemplateOrGroupKind(kind, name, source);
+      if (check.kindMismatch) throw new StudioError(404, "KIT_NOT_FOUND", `No ${kind} "${name}".`);
+      if (!check.valid)
+        throw new StudioError(422, "KIT_INVALID", check.errorMessage ?? "Invalid kit content.");
+      const preview = await previewKit(this.deps.workspace, kind, { source, scope: "library", name });
+      const parsed = kind === "theme" ? null : (parseYaml(source) ?? null);
+      const state = await this.state(kind, name);
+      const dirty = state.state === "ready" ? state.dirty : false;
+      const ref: VersionRef = { kind: "now" };
+      return { ref, version: null, source, html: preview.html, parsed, dirty };
+    }
+
+    checkSha(target);
+    const version = await this.checkInLog(located.repoRoot, located.relPath, target);
+    const source = await this.readBlobAt(kind, name, located.repoRoot, located.relPath, target);
+    const preview = await previewKit(this.deps.workspace, kind, { source, scope: "library", name });
+    const parsed = kind === "theme" ? null : (parseYaml(source) ?? null);
+    const ref: VersionRef = { kind: "version", sha: target };
+    return { ref, version, source, html: preview.html, parsed, dirty: false };
+  }
+
+  /** GET /api/kits/library/:kind/:name/compare (US-35, tech-spec D53). Strictly read-only. */
+  async compare(kind: KitKind, name: string, from: string, to: string): Promise<KitComparison> {
+    if (from === to) {
+      throw new StudioError(422, "VALIDATION_FAILED", "Choose two different versions to compare.", {
+        details: { field: "to" },
+      });
+    }
+    if (from !== "now") checkSha(from);
+    if (to !== "now") checkSha(to);
+    const located = await this.requireRepo(kind, name);
+    const [left, right] = await Promise.all([
+      this.loadCompareEndpoint(kind, name, located, from),
+      this.loadCompareEndpoint(kind, name, located, to),
+    ]);
+    const tokenDiffs = kind === "theme" ? diffCssTokens(left.source, right.source) : [];
+    const structuralDiffs = kind === "theme" ? [] : diffKitStructure(kind, left.parsed, right.parsed);
+    return {
+      kind,
+      name,
+      left: {
+        ref: left.ref,
+        version: left.version,
+        source: left.source,
+        html: left.html,
+        parsed: left.parsed,
+      },
+      right,
+      identical: left.source === right.source,
+      tokenDiffs,
+      structuralDiffs,
+    };
+  }
+}
+
+export function compareLibraryKitVersions(
+  history: LibraryKitHistoryService,
+  kind: KitKind,
+  name: string,
+  from: string,
+  to: string,
+): Promise<KitComparison> {
+  return history.compare(kind, name, from, to);
 }
