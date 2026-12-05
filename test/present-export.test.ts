@@ -151,11 +151,18 @@ describe("POST /api/decks/:id/present", () => {
     const appJs = await (await app.request(`/present/${talk}/app.js`, { headers: hostHeaders })).text();
     expect(appJs).toContain(`/present/${talk}/api/presentation`);
     expect(appJs).toContain(`/present/${talk}/templates.css`);
+    expect(appJs).toContain(`/present/${talk}/events`);
+    expect(appJs).toContain(`/present/${talk}/qa`);
+    expect(appJs).not.toContain('"/api/present-events"');
+    expect(appJs).not.toContain('"/api/qa"');
 
     const dataRes = await app.request(`/present/${talk}/api/presentation`, { headers: hostHeaders });
     expect(dataRes.status).toBe(200);
     const data = await dataRes.json();
     expect(data.slides[1].title).toBe("Name the decision");
+    expect(data.eventsUrl).toBe(`/present/${talk}/events`);
+    expect(data.qaUrl).toBe(`/present/${talk}/qa`);
+    expect(data.capabilities).toEqual({ events: true, qa: true, remote: true });
 
     const templatesCss = await app.request(`/present/${talk}/templates.css`, { headers: hostHeaders });
     expect(templatesCss.status).toBe(200);
@@ -242,6 +249,254 @@ describe("POST /api/decks/:id/present", () => {
       },
     });
     expect(authedPlayer.status).toBe(200);
+
+    const authedJs = await (
+      await app.request(`/present/${talk}/app.js`, {
+        headers: { host: `127.0.0.1:${PORT}`, cookie: `${SESSION_COOKIE}=${cookie}` },
+      })
+    ).text();
+    expect(authedJs).toContain(CSRF_HEADER);
+    expect(authedJs).toContain(csrfToken);
+  });
+
+  it("relays laser SSE events and enforces sanitization, bounds, CSRF, and ACLs on /present/:deckId/events & /qa", async () => {
+    const root = await tempDir();
+    await fs.cp(talkFixture, path.join(root, "talk"), { recursive: true });
+    const cfgDir = await tempDir("team-laser-qa-cfg-");
+    const authStore = await AuthStore.open(cfgDir);
+    const settings = await SettingsStore.open(cfgDir, () => {});
+    const app = await makeApp(root, [], {
+      mode: "team",
+      host: "127.0.0.1",
+      authStore,
+      settings,
+      rateLimiter: new LoginRateLimiter(),
+    });
+    apps.push(app);
+
+    const baseHeaders = {
+      host: `127.0.0.1:${PORT}`,
+      origin: `http://127.0.0.1:${PORT}`,
+      "sec-fetch-site": "same-origin",
+    };
+
+    const setupRes = await app.request("/api/auth/setup", {
+      method: "POST",
+      headers: { ...baseHeaders, "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "admin",
+        displayName: "Admin",
+        email: "admin@team.local",
+        password: "admin-password-123",
+      }),
+    });
+    expect(setupRes.status).toBe(201);
+    const adminCookie = setupRes.headers
+      .get("set-cookie")!
+      .match(new RegExp(`${SESSION_COOKIE}=([^;]+)`))![1]!;
+    const { csrfToken: adminCsrf } = await setupRes.json();
+    const adminAuthed = {
+      ...baseHeaders,
+      cookie: `${SESSION_COOKIE}=${adminCookie}`,
+      [CSRF_HEADER]: adminCsrf,
+      "content-type": "application/json",
+    };
+
+    // Create a viewer and restrict `talk` via per-deck ACL so viewer1 has no access.
+    const createUserRes = await app.request("/api/team/users", {
+      method: "POST",
+      headers: adminAuthed,
+      body: JSON.stringify({
+        username: "viewer1",
+        displayName: "Viewer One",
+        email: "viewer1@team.local",
+        role: "viewer",
+        password: "viewer-password-123",
+      }),
+    });
+    expect(createUserRes.status).toBe(201);
+
+    const aclRes = await app.request(`/api/auth/decks/${talk}/access`, {
+      method: "PUT",
+      headers: adminAuthed,
+      body: JSON.stringify({ mode: "allowlist", userIds: [] }),
+    });
+    expect(aclRes.status).toBe(200);
+
+    const loginRes = await app.request("/api/auth/login", {
+      method: "POST",
+      headers: { ...baseHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ username: "viewer1", password: "viewer-password-123" }),
+    });
+    expect(loginRes.status).toBe(200);
+    const viewerCookie = loginRes.headers
+      .get("set-cookie")!
+      .match(new RegExp(`${SESSION_COOKIE}=([^;]+)`))![1]!;
+    const { csrfToken: viewerCsrf } = await loginRes.json();
+
+    // Unauthenticated & unauthorized checks.
+    expect((await app.request(`/present/${talk}/qa`, { headers: baseHeaders })).status).toBe(401);
+    expect(
+      (
+        await app.request(`/present/${talk}/qa`, {
+          headers: { ...baseHeaders, cookie: `${SESSION_COOKIE}=${viewerCookie}` },
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await app.request(`/present/${talk}/events`, {
+          method: "POST",
+          headers: {
+            ...baseHeaders,
+            cookie: `${SESSION_COOKIE}=${viewerCookie}`,
+            [CSRF_HEADER]: viewerCsrf,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ type: "laser", active: true, x: 0.5, y: 0.5 }),
+        })
+      ).status,
+    ).toBe(403);
+
+    // Missing CSRF token is rejected on POST and PATCH.
+    const missingCsrfEvent = await app.request(`/present/${talk}/events`, {
+      method: "POST",
+      headers: {
+        ...baseHeaders,
+        cookie: `${SESSION_COOKIE}=${adminCookie}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ type: "laser", active: true, x: 0.5, y: 0.5 }),
+    });
+    expect(missingCsrfEvent.status).toBe(403);
+    expect((await missingCsrfEvent.json()).error.code).toBe("CSRF_INVALID");
+
+    const missingCsrfQa = await app.request(`/present/${talk}/qa`, {
+      method: "POST",
+      headers: {
+        ...baseHeaders,
+        cookie: `${SESSION_COOKIE}=${adminCookie}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ text: "Hello?" }),
+    });
+    expect(missingCsrfQa.status).toBe(403);
+    expect((await missingCsrfQa.json()).error.code).toBe("CSRF_INVALID");
+
+    // Subscribe to SSE stream and verify laser + Q&A events arrive.
+    const sseController = new AbortController();
+    const sseRes = await app.request(`/present/${talk}/events`, {
+      headers: { ...baseHeaders, cookie: `${SESSION_COOKIE}=${adminCookie}` },
+      signal: sseController.signal,
+    });
+    expect(sseRes.status).toBe(200);
+    expect(sseRes.headers.get("content-type")).toContain("text/event-stream");
+    const reader = sseRes.body!.getReader();
+    const decoder = new TextDecoder();
+    const readNextEvent = async () => {
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const line = buf.split("\n").find((l) => l.startsWith("data:"));
+        if (line) return JSON.parse(line.slice(5));
+      }
+      throw new Error("SSE stream closed before receiving event");
+    };
+
+    // Laser event with out-of-range coordinates is clamped to [0, 1].
+    const laserRes = await app.request(`/present/${talk}/events`, {
+      method: "POST",
+      headers: adminAuthed,
+      body: JSON.stringify({ tab: "presenter-1", type: "laser", active: true, x: 1.5, y: -0.2 }),
+    });
+    expect(laserRes.status).toBe(200);
+    expect(await readNextEvent()).toEqual({
+      tab: "presenter-1",
+      type: "laser",
+      active: true,
+      x: 1,
+      y: 0,
+    });
+
+    // Q&A submit sanitizes HTML/control chars and bounds length.
+    const emptyQa = await app.request(`/present/${talk}/qa`, {
+      method: "POST",
+      headers: adminAuthed,
+      body: JSON.stringify({ text: "  <>\u0007  " }),
+    });
+    expect(emptyQa.status).toBe(400);
+
+    const longText = `<script>alert(1)</script>${"x".repeat(320)}`;
+    const submitRes = await app.request(`/present/${talk}/qa`, {
+      method: "POST",
+      headers: adminAuthed,
+      body: JSON.stringify({
+        action: "qa-submit",
+        item: { author: "<b>Ada</b>\u0000", text: longText },
+      }),
+    });
+    expect(submitRes.status).toBe(201);
+    const { item: created } = await submitRes.json();
+    expect(created.author).toBe("b Ada /b");
+    expect(created.text).not.toContain("<");
+    expect(created.text).not.toContain(">");
+    expect(created.text.length).toBeLessThanOrEqual(280);
+    expect(created.status).toBe("open");
+
+    const qaEvent = await readNextEvent();
+    expect(qaEvent.type).toBe("qa-submit");
+    expect(qaEvent.item.id).toBe(created.id);
+
+    // PATCH without CSRF fails; PATCH with CSRF highlights and broadcasts qa-update.
+    const patchNoCsrf = await app.request(`/present/${talk}/qa/${created.id}`, {
+      method: "PATCH",
+      headers: {
+        ...baseHeaders,
+        cookie: `${SESSION_COOKIE}=${adminCookie}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ status: "highlighted" }),
+    });
+    expect(patchNoCsrf.status).toBe(403);
+
+    const patchRes = await app.request(`/present/${talk}/qa/${created.id}`, {
+      method: "PATCH",
+      headers: adminAuthed,
+      body: JSON.stringify({ status: "highlighted" }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patched = await patchRes.json();
+    expect(patched.item.status).toBe("highlighted");
+    expect((await readNextEvent()).type).toBe("qa-update");
+
+    // Second question highlighted demotes the first one to open.
+    const secondRes = await app.request(`/present/${talk}/qa`, {
+      method: "POST",
+      headers: adminAuthed,
+      body: JSON.stringify({ text: "Second question?" }),
+    });
+    expect(secondRes.status).toBe(201);
+    const { item: second } = await secondRes.json();
+    await readNextEvent(); // consume qa-submit
+
+    const highlightSecond = await app.request(`/present/${talk}/qa/${second.id}`, {
+      method: "PATCH",
+      headers: adminAuthed,
+      body: JSON.stringify({ status: "highlighted" }),
+    });
+    expect(highlightSecond.status).toBe(200);
+    const listAfter = await (
+      await app.request(`/present/${talk}/qa`, {
+        headers: { ...baseHeaders, cookie: `${SESSION_COOKIE}=${adminCookie}` },
+      })
+    ).json();
+    expect(listAfter.items.find((i: { id: string }) => i.id === created.id).status).toBe("open");
+    expect(listAfter.items.find((i: { id: string }) => i.id === second.id).status).toBe("highlighted");
+
+    sseController.abort();
+    await reader.cancel().catch(() => {});
   });
 });
 

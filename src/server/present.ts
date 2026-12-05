@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -13,6 +14,8 @@ import {
   type Presentation,
   type ServerInstance,
 } from "@flipbook-md/core";
+import { z } from "zod";
+import { CSRF_HEADER } from "../shared/api.js";
 import type { DeckEntry } from "./workspace.js";
 import { deckFile, findDeck, loadDeck } from "./decks.js";
 import { StudioError } from "./errors.js";
@@ -50,12 +53,21 @@ function rewritePlayerHtml(html: string, base: string): string {
     .replaceAll('href="/"', `href="${base}/"`);
 }
 
-function rewritePlayerJs(js: string, base: string): string {
-  return js
+function rewritePlayerJs(js: string, base: string, csrfToken?: string | null): string {
+  let out = js
     .replaceAll('"/slide.css"', `"${base}/slide.css"`)
     .replaceAll('"/templates.css"', `"${base}/templates.css"`)
     .replaceAll('"/presentation.css"', `"${base}/presentation.css"`)
-    .replaceAll('"/api/presentation"', `"${base}/api/presentation"`);
+    .replaceAll('"/api/presentation"', `"${base}/api/presentation"`)
+    .replaceAll('"/api/present-events"', `"${base}/events"`)
+    .replaceAll('"/api/qa"', `"${base}/qa"`);
+  if (csrfToken) {
+    out = out.replaceAll(
+      'headers: { "Content-Type": "application/json" }',
+      `headers: { "Content-Type": "application/json", ${JSON.stringify(CSRF_HEADER)}: ${JSON.stringify(csrfToken)} }`,
+    );
+  }
+  return out;
 }
 
 function playerResponse(body: string | Uint8Array, contentType: string): Response {
@@ -77,6 +89,7 @@ export async function servePresentAsset(
   deckId: string,
   subPath: string,
   fileCsp: string,
+  csrfToken?: string | null,
 ): Promise<Response> {
   const base = `/present/${encodeURIComponent(deckId)}`;
 
@@ -94,7 +107,7 @@ export async function servePresentAsset(
 
   if (subPath === "/app.js") {
     const js = await fs.readFile(path.join(corePublicDir, "app.js"), "utf8");
-    return playerResponse(rewritePlayerJs(js, base), "text/javascript; charset=utf-8");
+    return playerResponse(rewritePlayerJs(js, base, csrfToken), "text/javascript; charset=utf-8");
   }
 
   if (subPath === "/styles.css" || subPath === "/slide.css") {
@@ -111,6 +124,9 @@ export async function servePresentAsset(
       title: presentation.title,
       theme: presentation.theme,
       startSlide: null,
+      eventsUrl: `${base}/events`,
+      qaUrl: `${base}/qa`,
+      capabilities: { events: true, qa: true, remote: true },
       group: presentation.group ?? null,
       style: presentation.style ?? null,
       chromeHtml: presentation.chrome
@@ -224,3 +240,225 @@ export class PlayerRegistry {
     await Promise.all(running.map(async (server) => (await server.catch(() => null))?.close()));
   }
 }
+
+export type QaStatus = "open" | "highlighted" | "answered" | "dismissed";
+
+export interface QaItem {
+  id: string;
+  author: string;
+  text: string;
+  status: QaStatus;
+  createdAt: number;
+}
+
+export type PresentEvent =
+  | { tab?: string; type: "laser"; active: boolean; x?: number; y?: number }
+  | { tab?: string; type: "goto" | "play"; index: number; playing?: boolean }
+  | { tab?: string; type: "qa-submit" | "qa-update"; item: QaItem }
+  | { tab?: string; type: "qa-sync"; items: QaItem[] };
+
+const MAX_QA_ITEMS = 100;
+const MAX_QA_TEXT_LENGTH = 280;
+const MAX_QA_AUTHOR_LENGTH = 60;
+const MAX_QA_ID_LENGTH = 64;
+
+/** Strips control characters and angle brackets, normalizes whitespace, and bounds length. */
+export function sanitizePlainText(raw: string, maxLength: number): string {
+  let cleaned = "";
+  for (const ch of raw) {
+    const code = ch.charCodeAt(0);
+    cleaned += code < 0x20 || code === 0x7f || ch === "<" || ch === ">" ? " " : ch;
+  }
+  return cleaned.replace(/\s+/g, " ").trim().slice(0, maxLength).trim();
+}
+
+function sanitizeQaId(raw?: string): string {
+  if (typeof raw === "string") {
+    const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, MAX_QA_ID_LENGTH);
+    if (cleaned.length > 0) return cleaned;
+  }
+  return `qa-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
+}
+
+interface Subscriber {
+  listener: (event: PresentEvent) => void;
+  onClose?: () => void;
+}
+
+/**
+ * In-memory SSE relay and Q&A queue per deck for `--team` mode `/present/:deckId/events`
+ * and `/present/:deckId/qa` (D55).
+ */
+export class PresentEventBus {
+  private readonly subscribers = new Map<string, Set<Subscriber>>();
+  private readonly qaQueues = new Map<string, QaItem[]>();
+
+  subscribe(deckId: string, listener: (event: PresentEvent) => void, onClose?: () => void): () => void {
+    let set = this.subscribers.get(deckId);
+    if (!set) {
+      set = new Set();
+      this.subscribers.set(deckId, set);
+    }
+    const entry: Subscriber = { listener, onClose };
+    set.add(entry);
+    return () => {
+      set?.delete(entry);
+      if (set && set.size === 0) this.subscribers.delete(deckId);
+    };
+  }
+
+  publish(deckId: string, event: PresentEvent): void {
+    const set = this.subscribers.get(deckId);
+    if (!set) return;
+    for (const sub of [...set]) {
+      try {
+        sub.listener(event);
+      } catch {
+        set.delete(sub);
+      }
+    }
+  }
+
+  listQa(deckId: string): QaItem[] {
+    return (this.qaQueues.get(deckId) ?? []).map((item) => ({ ...item }));
+  }
+
+  addQaItem(deckId: string, input: { id?: string; author?: string; text: string }): QaItem {
+    const text = sanitizePlainText(input.text, MAX_QA_TEXT_LENGTH);
+    if (!text) {
+      throw new StudioError(400, "VALIDATION_FAILED", "Question text is required.");
+    }
+    const author = sanitizePlainText(input.author ?? "", MAX_QA_AUTHOR_LENGTH) || "Audience";
+    const item: QaItem = {
+      id: sanitizeQaId(input.id),
+      author,
+      text,
+      status: "open",
+      createdAt: Date.now(),
+    };
+    let queue = this.qaQueues.get(deckId);
+    if (!queue) {
+      queue = [];
+      this.qaQueues.set(deckId, queue);
+    }
+    const existingIdx = queue.findIndex((entry) => entry.id === item.id);
+    if (existingIdx >= 0) {
+      queue[existingIdx] = item;
+    } else {
+      queue.unshift(item);
+      while (queue.length > MAX_QA_ITEMS) {
+        let dropIdx = -1;
+        for (let i = queue.length - 1; i >= 0; i -= 1) {
+          if (queue[i]!.status !== "highlighted") {
+            dropIdx = i;
+            break;
+          }
+        }
+        queue.splice(dropIdx >= 0 ? dropIdx : queue.length - 1, 1);
+      }
+    }
+    return { ...item };
+  }
+
+  updateQaStatus(deckId: string, itemId: string, status: QaStatus): QaItem {
+    const queue = this.qaQueues.get(deckId);
+    const item = queue?.find((entry) => entry.id === itemId);
+    if (!item) {
+      throw new StudioError(404, "NOT_FOUND", "Question not found.");
+    }
+    if (status === "highlighted" && queue) {
+      for (const entry of queue) {
+        if (entry.id !== itemId && entry.status === "highlighted") {
+          entry.status = "open";
+        }
+      }
+    }
+    item.status = status;
+    return { ...item };
+  }
+
+  closeAll(): void {
+    for (const set of this.subscribers.values()) {
+      for (const sub of set) {
+        try {
+          sub.onClose?.();
+        } catch {
+          // Ignore errors closing subscribers on shutdown.
+        }
+      }
+    }
+    this.subscribers.clear();
+  }
+}
+
+export const QaStatusSchema = z.enum(["open", "highlighted", "answered", "dismissed"]);
+
+const LaserEventSchema = z
+  .object({
+    tab: z.string().max(64).optional(),
+    type: z.literal("laser"),
+    active: z.boolean(),
+    x: z.number().finite().optional(),
+    y: z.number().finite().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.active && (val.x === undefined || val.y === undefined)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Laser coordinates x and y are required when active.",
+      });
+    }
+  });
+
+const SlideSyncEventSchema = z.object({
+  tab: z.string().max(64).optional(),
+  type: z.enum(["goto", "play"]),
+  index: z.number().int().min(0),
+  playing: z.boolean().optional(),
+});
+
+export function parsePresentEvent(body: unknown): PresentEvent {
+  const parsed = z.union([LaserEventSchema, SlideSyncEventSchema]).parse(body);
+  if (parsed.type === "laser") {
+    return {
+      ...(parsed.tab ? { tab: parsed.tab } : {}),
+      type: "laser",
+      active: parsed.active,
+      ...(parsed.active
+        ? {
+            x: Math.max(0, Math.min(1, parsed.x!)),
+            y: Math.max(0, Math.min(1, parsed.y!)),
+          }
+        : {}),
+    };
+  }
+  return parsed;
+}
+
+export const QaPostSchema = z.union([
+  z.object({
+    action: z.literal("qa-update"),
+    tab: z.string().max(64).optional(),
+    item: z.object({
+      id: z.string().min(1).max(MAX_QA_ID_LENGTH),
+      status: QaStatusSchema,
+    }),
+  }),
+  z.object({
+    action: z.literal("qa-submit").optional(),
+    tab: z.string().max(64).optional(),
+    item: z
+      .object({
+        id: z.string().max(MAX_QA_ID_LENGTH).optional(),
+        author: z.string().optional(),
+        text: z.string(),
+      })
+      .optional(),
+    author: z.string().optional(),
+    text: z.string().optional(),
+  }),
+]);
+
+export const QaPatchSchema = z.object({
+  status: QaStatusSchema,
+});

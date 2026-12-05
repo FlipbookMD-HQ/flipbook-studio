@@ -87,7 +87,15 @@ import {
   renameGroup,
   updateKit,
 } from "./kits.js";
-import { PlayerRegistry, servePresentAsset } from "./present.js";
+import {
+  PlayerRegistry,
+  PresentEventBus,
+  QaPatchSchema,
+  QaPostSchema,
+  parsePresentEvent,
+  servePresentAsset,
+  type PresentEvent,
+} from "./present.js";
 import {
   addSlide,
   createWorkspaceDeck,
@@ -239,6 +247,7 @@ export function createApp(options: AppOptions) {
   const log = (line: string) => rawLog(scrub(line));
   const app = new Hono<Env>();
   const players = new PlayerRegistry();
+  const presentEvents = new PresentEventBus();
   const jobs = new JobRegistry();
   const services = options.exportServices ?? coreExports;
   const settingsStore = options.settings
@@ -449,17 +458,129 @@ export function createApp(options: AppOptions) {
     throw new StudioError(403, "FORBIDDEN_ORIGIN", "Version files are read-only.");
   });
 
+  const smallBodies = bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: () => {
+      throw new StudioError(413, "PAYLOAD_TOO_LARGE", "Request body is larger than 2 MB.");
+    },
+  });
+
   // US-33 (D52): same-origin player & presenter routes (`/present/:deckId/*`), Host-checked,
-  // GET only, no token in solo (cookie-checked in team).
+  // GET only except for US-37 (D55) `/events` and `/qa` relay, no token in solo (cookie-checked in team).
+  const requirePresentAuth = async (c: Context<Env>, deckId: string, mutating: boolean) => {
+    if (mutating) checkOriginAndFetchSite(c.req.raw.headers, mode === "team");
+    if (mode === "team") {
+      const auth = await authenticateTeamRequest(c, true);
+      await requireDeckAccess(c, deckId);
+      if (mutating && !tokenMatches(auth!.session.csrfToken, c.req.header(CSRF_HEADER))) {
+        throw new StudioError(403, "CSRF_INVALID", "Missing or invalid CSRF token.");
+      }
+      return auth;
+    }
+    return null;
+  };
+
+  app.get("/present/:deckId/events", async (c) => {
+    const id = c.req.param("deckId") ?? "";
+    await requirePresentAuth(c, id, false);
+    await findDeck(options.workspace, id);
+    c.header("Cache-Control", "no-store");
+    return streamSSE(c, async (stream) => {
+      const queue: PresentEvent[] = [];
+      let wake: (() => void) | null = null;
+      let closed = false;
+      const existingQa = presentEvents.listQa(id);
+      if (existingQa.length > 0) {
+        queue.push({ tab: "server", type: "qa-sync", items: existingQa });
+      }
+      const unsubscribe = presentEvents.subscribe(
+        id,
+        (event) => {
+          queue.push(event);
+          wake?.();
+        },
+        () => {
+          closed = true;
+          wake?.();
+        },
+      );
+      stream.onAbort(() => {
+        closed = true;
+        unsubscribe();
+        wake?.();
+      });
+      try {
+        await stream.write(": connected\n\n");
+        for (;;) {
+          while (queue.length) {
+            const event = queue.shift()!;
+            await stream.writeSSE({ data: JSON.stringify(event) });
+          }
+          if (closed || stream.aborted) return;
+          await new Promise<void>((resolve) => (wake = resolve));
+          wake = null;
+        }
+      } finally {
+        unsubscribe();
+      }
+    });
+  });
+
+  app.post("/present/:deckId/events", smallBodies, async (c) => {
+    const id = c.req.param("deckId") ?? "";
+    await requirePresentAuth(c, id, true);
+    await findDeck(options.workspace, id);
+    const event = parsePresentEvent(await jsonBody(c));
+    presentEvents.publish(id, event);
+    return c.json({ ok: true });
+  });
+
+  app.get("/present/:deckId/qa", async (c) => {
+    const id = c.req.param("deckId") ?? "";
+    await requirePresentAuth(c, id, false);
+    await findDeck(options.workspace, id);
+    c.header("Cache-Control", "no-store");
+    return c.json({ items: presentEvents.listQa(id) });
+  });
+
+  app.post("/present/:deckId/qa", smallBodies, async (c) => {
+    const id = c.req.param("deckId") ?? "";
+    await requirePresentAuth(c, id, true);
+    await findDeck(options.workspace, id);
+    const parsed = QaPostSchema.parse(await jsonBody(c));
+    if (parsed.action === "qa-update") {
+      const updated = presentEvents.updateQaStatus(id, parsed.item.id, parsed.item.status);
+      presentEvents.publish(id, { tab: parsed.tab ?? "server", type: "qa-update", item: updated });
+      return c.json({ item: updated, items: presentEvents.listQa(id) });
+    }
+    const rawText = parsed.item?.text ?? parsed.text ?? "";
+    const rawAuthor = parsed.item?.author ?? parsed.author;
+    const item = presentEvents.addQaItem(id, {
+      id: parsed.item?.id,
+      author: rawAuthor,
+      text: rawText,
+    });
+    presentEvents.publish(id, { tab: parsed.tab ?? "server", type: "qa-submit", item });
+    return c.json({ item, items: presentEvents.listQa(id) }, 201);
+  });
+
+  app.patch("/present/:deckId/qa/:itemId", smallBodies, async (c) => {
+    const id = c.req.param("deckId") ?? "";
+    const itemId = c.req.param("itemId") ?? "";
+    await requirePresentAuth(c, id, true);
+    await findDeck(options.workspace, id);
+    const parsed = QaPatchSchema.parse(await jsonBody(c));
+    const updated = presentEvents.updateQaStatus(id, itemId, parsed.status);
+    presentEvents.publish(id, { tab: "server", type: "qa-update", item: updated });
+    return c.json({ item: updated, items: presentEvents.listQa(id) });
+  });
+
   const handlePresent = async (c: Context<Env>) => {
     const id = c.req.param("deckId") ?? "";
-    if (mode === "team") {
-      await authenticateTeamRequest(c, true);
-      await requireDeckAccess(c, id);
-    }
+    const auth = await requirePresentAuth(c, id, false);
     const prefix = `/present/${id}`;
     const subPath = new URL(c.req.url).pathname.slice(prefix.length);
-    return servePresentAsset(options.workspace, id, subPath, FILE_CSP);
+    return servePresentAsset(options.workspace, id, subPath, FILE_CSP, auth?.session.csrfToken ?? null);
   };
   app.get("/present/:deckId", handlePresent);
   app.get("/present/:deckId/*", handlePresent);
@@ -497,12 +618,6 @@ export function createApp(options: AppOptions) {
       throw new StudioError(403, "CSRF_INVALID", "Missing or invalid CSRF token.");
     }
     await next();
-  });
-  const smallBodies = bodyLimit({
-    maxSize: MAX_BODY_BYTES,
-    onError: () => {
-      throw new StudioError(413, "PAYLOAD_TOO_LARGE", "Request body is larger than 2 MB.");
-    },
   });
   // D20: an image upload is the only body allowed past 2 MB, checked while it streams in.
   const uploadBodies = bodyLimit({
@@ -1271,7 +1386,8 @@ export function createApp(options: AppOptions) {
   const shutdown = async () => {
     clearInterval(sweep);
     jobs.cancelAll();
+    presentEvents.closeAll();
     await players.closeAll();
   };
-  return Object.assign(app, { shutdown, players, jobs, git });
+  return Object.assign(app, { shutdown, players, jobs, git, presentEvents });
 }
