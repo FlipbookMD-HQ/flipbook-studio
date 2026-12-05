@@ -191,7 +191,7 @@ test.describe("US-31 Deck Studio stage, rail, notes, and grid view", () => {
     // Save with Ctrl/Cmd+S, then click slide 1 in Grid view to return to the stage.
     await page.keyboard.press("ControlOrMeta+s");
     await expect(page.getByTestId("save-status")).toHaveText("Saved");
-    await page.getByTestId("slide-thumb").first().locator("button").click();
+    await page.getByTestId("deck-grid-overview").getByTestId("slide-thumb").first().locator("button").click();
     await expect(page.getByTestId("stage-canvas")).toBeVisible();
     await expect(page.getByTestId("stage-counter")).toContainText("Slide 1 /");
   });

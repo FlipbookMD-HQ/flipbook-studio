@@ -279,7 +279,7 @@ function FilmstripRow({
         </Link>
         <ViolationBadge count={issues} />
       </div>
-      <div className="filmstrip-thumb" aria-hidden="true">
+      <div className="filmstrip-thumb slide-thumb" data-testid="slide-thumb" aria-hidden="true">
         {/* Rendered slide HTML only ever appears here: no allow-scripts, no allow-same-origin. */}
         <iframe title="" sandbox="" srcDoc={slide.html} loading="lazy" tabIndex={-1} />
       </div>

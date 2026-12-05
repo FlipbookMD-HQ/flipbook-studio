@@ -336,8 +336,8 @@ export function DeckStudioScreen() {
       wide
       crumb={
         <>
-          <Link to="/">{data.path}</Link> · <strong>{data.title}</strong> · slide {slide.index + 1} of{" "}
-          {data.slides.length}
+          <Link to="/">{data.path}</Link> · <h1 className="studio-deck-title">{data.title}</h1> · slide{" "}
+          {slide.index + 1} of {data.slides.length}
         </>
       }
       actions={

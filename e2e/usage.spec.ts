@@ -91,7 +91,7 @@ test("a rewrite on OpenAI shows its tokens, and Settings shows the session total
   await page.getByRole("button", { name: "Reject all" }).click();
 
   // A local chat shows no token count.
-  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByLabel("Message").fill("How many slides?");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByTestId("chat-assistant")).toContainText("It has five slides.");

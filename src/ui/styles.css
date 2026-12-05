@@ -3923,3 +3923,11 @@ a.button.primary:active,
   padding-top: 0.65rem;
   border-top: 1px solid var(--panel-high);
 }
+
+.studio-deck-title {
+  display: inline;
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--fg);
+}
