@@ -289,53 +289,61 @@ export class DeckRestorer {
    * deck's images in the shared assets/ folder are written but never deleted (other decks may
    * use them). 409 DECK_DIRTY (with `details.changes`) when the deck has unsaved-version changes.
    */
-  restore(deck: DeckEntry, sha: string, expectHead: string): Promise<RestoreResult> {
+  restore(deck: DeckEntry, sha: string, expectHead: string, actorKey = "solo"): Promise<RestoreResult> {
     checkSha(sha);
-    return this.deps.journal.apply(deck, async () => {
-      const { located, state, spec } = await this.current(deck, expectHead);
-      await checkInLog(located, spec, sha, this.git);
-      if (state.dirty)
-        throw new StudioError(
-          409,
-          "DECK_DIRTY",
-          "The deck has changes since its last version. Save a version or discard them first.",
-          { details: { changes: state.changes } },
+    return this.deps.journal.apply(
+      deck,
+      async () => {
+        const { located, state, spec } = await this.current(deck, expectHead);
+        await checkInLog(located, spec, sha, this.git);
+        if (state.dirty)
+          throw new StudioError(
+            409,
+            "DECK_DIRTY",
+            "The deck has changes since its last version. Save a version or discard them first.",
+            { details: { changes: state.changes } },
+          );
+        const target = await readTree(deck, located, sha, this.git);
+        const tracked = deckRelative(
+          deck,
+          located.repoRoot,
+          await this.lsFiles(located.repoRoot, spec, "--cached"),
         );
-      const target = await readTree(deck, located, sha, this.git);
-      const tracked = deckRelative(
-        deck,
-        located.repoRoot,
-        await this.lsFiles(located.repoRoot, spec, "--cached"),
-      );
-      const name = path.basename(deck.absolute);
-      const remove = deck.kind === "folder" ? tracked : tracked.filter((file) => file === name);
-      const { changes, skipped } = await planChanges(deck, target, remove);
-      return { label: `Restore "${await this.note(located.repoRoot, sha)}"`, changes, result: { skipped } };
-    });
+        const name = path.basename(deck.absolute);
+        const remove = deck.kind === "folder" ? tracked : tracked.filter((file) => file === name);
+        const { changes, skipped } = await planChanges(deck, target, remove);
+        return { label: `Restore "${await this.note(located.repoRoot, sha)}"`, changes, result: { skipped } };
+      },
+      actorKey,
+    );
   }
 
   /**
    * Puts back the deck's latest version and deletes new files in the deck that aren't ignored.
    * 409 NO_CHANGES when there's nothing to discard.
    */
-  discard(deck: DeckEntry, expectHead: string): Promise<RestoreResult> {
+  discard(deck: DeckEntry, expectHead: string, actorKey = "solo"): Promise<RestoreResult> {
     checkSha(expectHead);
-    return this.deps.journal.apply(deck, async () => {
-      const { located, state, spec } = await this.current(deck, expectHead);
-      const head = state.head!;
-      if (!state.dirty) throw new StudioError(409, "NO_CHANGES", "No changes since the last version.");
-      const target = await readTree(deck, located, head.sha, this.git);
-      const { repoRoot } = located;
-      const untracked = deckRelative(deck, repoRoot, await this.lsFiles(repoRoot, spec, "--others"));
-      const tracked = deckRelative(deck, repoRoot, await this.lsFiles(repoRoot, spec, "--cached"));
-      const name = path.basename(deck.absolute);
-      // A single file's tracked images stay (shared folder); new ones it added are deleted.
-      const remove = [
-        ...untracked,
-        ...(deck.kind === "folder" ? tracked : tracked.filter((f) => f === name)),
-      ];
-      const { changes, skipped } = await planChanges(deck, target, remove);
-      return { label: `Discard changes since "${head.note}"`, changes, result: { skipped } };
-    });
+    return this.deps.journal.apply(
+      deck,
+      async () => {
+        const { located, state, spec } = await this.current(deck, expectHead);
+        const head = state.head!;
+        if (!state.dirty) throw new StudioError(409, "NO_CHANGES", "No changes since the last version.");
+        const target = await readTree(deck, located, head.sha, this.git);
+        const { repoRoot } = located;
+        const untracked = deckRelative(deck, repoRoot, await this.lsFiles(repoRoot, spec, "--others"));
+        const tracked = deckRelative(deck, repoRoot, await this.lsFiles(repoRoot, spec, "--cached"));
+        const name = path.basename(deck.absolute);
+        // A single file's tracked images stay (shared folder); new ones it added are deleted.
+        const remove = [
+          ...untracked,
+          ...(deck.kind === "folder" ? tracked : tracked.filter((f) => f === name)),
+        ];
+        const { changes, skipped } = await planChanges(deck, target, remove);
+        return { label: `Discard changes since "${head.note}"`, changes, result: { skipped } };
+      },
+      actorKey,
+    );
   }
 }

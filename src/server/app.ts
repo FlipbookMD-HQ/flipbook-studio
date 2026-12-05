@@ -273,6 +273,7 @@ export function createApp(options: AppOptions) {
     resolveTaskLlm((await settingsStore).current(), task, llmProvider, usageMeter);
 
   const mode = options.mode ?? "solo";
+  const actorKey = (c: Context<Env>): string => (mode === "team" ? c.get("authUser")!.id : "solo");
   const rateLimiter = options.rateLimiter ?? new LoginRateLimiter();
   const authStorePromise =
     mode === "team"
@@ -470,6 +471,7 @@ export function createApp(options: AppOptions) {
         deck,
         () => "Update deck settings",
         () => patchDeck(options.workspace, c.req.param("id"), patch),
+        actorKey(c),
       ),
     );
   });
@@ -484,6 +486,7 @@ export function createApp(options: AppOptions) {
       deck,
       (result) => (result ? `Add slide ${result.slide.index + 1}` : "Add slide"),
       () => addSlide(options.workspace, c.req.param("id"), afterSlideId, baseHash, draft),
+      actorKey(c),
     );
     return c.json(added, 201);
   });
@@ -496,6 +499,7 @@ export function createApp(options: AppOptions) {
         deck,
         () => label,
         () => deleteSlide(options.workspace, c.req.param("id"), c.req.param("slideId"), baseHash),
+        actorKey(c),
       ),
     );
   });
@@ -517,12 +521,12 @@ export function createApp(options: AppOptions) {
   };
   // US-17: undo and redo.
   api.get("/decks/:id/history", async (c) =>
-    c.json(journal.history(await findDeck(options.workspace, c.req.param("id")))),
+    c.json(journal.history(await findDeck(options.workspace, c.req.param("id")), actorKey(c))),
   );
   for (const direction of ["undo", "redo"] as const) {
     api.post(`/decks/:id/${direction}`, async (c) => {
       const deck = await findDeck(options.workspace, c.req.param("id"));
-      const history = await journal[direction](deck);
+      const history = await journal[direction](deck, actorKey(c));
       const { value, loadError } = await afterWrite(() => structureResult(deck, c.req.param("id")));
       return c.json({
         slides: value?.slides ?? [],
@@ -545,7 +549,9 @@ export function createApp(options: AppOptions) {
   api.post("/decks/:id/versions", async (c) => {
     const { note } = SaveVersionRequestSchema.parse(await jsonBody(c));
     const deck = await findDeck(options.workspace, c.req.param("id"));
-    return c.json(await withGit(() => versions.save(deck, note)), 201);
+    const authUser = mode === "team" ? c.get("authUser") : undefined;
+    const authorOverride = authUser ? { name: authUser.displayName, email: authUser.email } : undefined;
+    return c.json(await withGit(() => versions.save(deck, note, authorOverride)), 201);
   });
   api.post("/git/init", async (c) => {
     const { deckId, at } = GitInitRequestSchema.parse(await jsonBody(c));
@@ -554,14 +560,18 @@ export function createApp(options: AppOptions) {
   });
   // US-26: restore a whole deck from a version, or discard its changes (D38). One journal step each.
   const restorer = new DeckRestorer({ git, versions, journal });
-  const restored = async (id: string, run: (deck: DeckEntry) => Promise<{ skipped: unknown[] }>) => {
+  const restored = async (
+    c: Context<Env>,
+    id: string,
+    run: (deck: DeckEntry) => Promise<{ skipped: unknown[] }>,
+  ) => {
     const deck = await findDeck(options.workspace, id);
     const { skipped } = await withGit(() => run(deck));
     const { value: detail, loadError } = await afterWrite(() => deckDetail(options.workspace, id));
     return {
       deck: detail,
       loadError,
-      history: journal.history(deck),
+      history: journal.history(deck, actorKey(c)),
       state: await withGit(() => versions.state(deck)),
       skipped,
     };
@@ -569,11 +579,15 @@ export function createApp(options: AppOptions) {
   api.post("/decks/:id/versions/:sha/restore", async (c) => {
     const { sha } = RestoreParamsSchema.parse({ sha: c.req.param("sha") });
     const { expectHead } = RestoreRequestSchema.parse(await jsonBody(c));
-    return c.json(await restored(c.req.param("id"), (deck) => restorer.restore(deck, sha, expectHead)));
+    return c.json(
+      await restored(c, c.req.param("id"), (deck) => restorer.restore(deck, sha, expectHead, actorKey(c))),
+    );
   });
   api.post("/decks/:id/discard", async (c) => {
     const { expectHead } = RestoreRequestSchema.parse(await jsonBody(c));
-    return c.json(await restored(c.req.param("id"), (deck) => restorer.discard(deck, expectHead)));
+    return c.json(
+      await restored(c, c.req.param("id"), (deck) => restorer.discard(deck, expectHead, actorKey(c))),
+    );
   });
   // US-27: a version's slides with their status, a slide's preview, and restoring one slide
   // (one journal step, no commit, no DECK_DIRTY check).
@@ -598,14 +612,14 @@ export function createApp(options: AppOptions) {
   api.post("/decks/:id/versions/:sha/slides/:slideId{.+}/restore", async (c) => {
     const { sha } = RestoreParamsSchema.parse({ sha: c.req.param("sha") });
     const deck = await findDeck(options.workspace, c.req.param("id"));
-    const result = await withGit(() => versionSlides.restore(deck, sha, c.req.param("slideId")));
+    const result = await withGit(() => versionSlides.restore(deck, sha, c.req.param("slideId"), actorKey(c)));
     const { value: detail, loadError } = await afterWrite(() =>
       deckDetail(options.workspace, c.req.param("id")),
     );
     return c.json({
       deck: detail,
       loadError,
-      history: journal.history(deck),
+      history: journal.history(deck, actorKey(c)),
       ...result,
     });
   });
@@ -639,6 +653,7 @@ export function createApp(options: AppOptions) {
       deck,
       (result) => `Upload ${result?.asset.path.replace(/^assets\//, "") ?? "image"}`,
       () => uploadAsset(options.workspace, c.req.param("id"), body.file),
+      actorKey(c),
     );
     return c.json(uploaded, 201);
   });
@@ -649,6 +664,7 @@ export function createApp(options: AppOptions) {
       deck,
       () => `Delete image ${c.req.param("path")}`,
       () => deleteAsset(options.workspace, c.req.param("id"), `assets/${c.req.param("path")}`, force === "1"),
+      actorKey(c),
     );
     return c.body(null, 204);
   });
@@ -660,6 +676,7 @@ export function createApp(options: AppOptions) {
         deck,
         () => "Reorder slides",
         () => orderSlides(options.workspace, c.req.param("id"), slideIds, baseHash),
+        actorKey(c),
       ),
     );
   });
@@ -672,6 +689,7 @@ export function createApp(options: AppOptions) {
         deck,
         (result) => (result ? `Edit slide ${result.slide.index + 1}` : "Edit slide"),
         () => saveSlide(options.workspace, c.req.param("id"), c.req.param("slideId"), baseHash, draft),
+        actorKey(c),
       ),
     );
   });
@@ -917,7 +935,7 @@ export function createApp(options: AppOptions) {
     // Kit-only proposals (no deck) change the library, which has no undo (US-17 scope).
     if (!stored.deckId) return c.json(await apply());
     const deck = await findDeck(options.workspace, stored.deckId);
-    return c.json(await journal.journaled(deck, () => `AI: ${stored.summary}`, apply));
+    return c.json(await journal.journaled(deck, () => `AI: ${stored.summary}`, apply, actorKey(c)));
   });
   api.delete("/proposals/:id", (c) => {
     proposals.delete(c.req.param("id"));
