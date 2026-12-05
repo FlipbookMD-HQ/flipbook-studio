@@ -508,6 +508,7 @@ export class DeckHistoryService {
   async save(
     deck: DeckEntry,
     note: string | undefined,
+    authorOverride?: GitAuthor,
   ): Promise<{ version: Version; history: HistoryState }> {
     const located = await locate(deck, this.git);
     if (located.kind === "no-git") throw new StudioError(503, "GIT_NOT_INSTALLED", located.reason);
@@ -535,7 +536,7 @@ export class DeckHistoryService {
         );
         if (!parseStatus(status.stdout, "").length)
           throw new StudioError(409, "NO_CHANGES", "No changes since the last version.");
-        const config = await this.authorConfig(repoRoot);
+        const config = await resolveGitAuthorConfig(this.git, repoRoot, this.deps.author, authorOverride);
         await this.git.runNow(["add", "-A", "--", ...spec], { ...opts, config });
         await this.git.runNow(["commit", "--cleanup=whitespace", "-F", "-", "--", ...spec], {
           ...opts,
@@ -550,27 +551,41 @@ export class DeckHistoryService {
     // The new commit is HEAD and touches the deck, so it is the deck's head version.
     return { version: history.head!, history };
   }
+}
 
-  /** `-c user.name/-c user.email` from Studio settings when git config has no author; else none. */
-  private async authorConfig(repoRoot: string): Promise<Record<string, string> | undefined> {
-    const get = async (key: string) => {
-      const result = await this.git.runNow(["config", "--get", key], {
-        cwd: repoRoot,
-        read: true,
-        okCodes: [0, 1],
-      });
-      return result.code === 0 ? result.stdout.toString("utf8").trim() : "";
-    };
-    if ((await get("user.name")) && (await get("user.email"))) return undefined;
-    const author = await this.deps.author();
-    if (!author)
-      throw new StudioError(
-        409,
-        "GIT_AUTHOR_MISSING",
-        "Git doesn't know who you are (no user.name or user.email). Enter the name and email to save versions with.",
-      );
-    return { "user.name": author.name, "user.email": author.email };
+/**
+ * Resolves `-c user.name/-c user.email` for a commit:
+ * - In `--team` mode (`authorOverride` provided), always injects the signed-in user's name and
+ *   email so commits record the real teammate regardless of host machine `git config` (D51).
+ * - In solo mode (`authorOverride` omitted), uses git's configured author if present, else
+ *   falls back to `fallbackAuthor()` or throws `409 GIT_AUTHOR_MISSING`.
+ */
+export async function resolveGitAuthorConfig(
+  git: GitRunner,
+  repoRoot: string,
+  fallbackAuthor: () => Promise<GitAuthor | undefined>,
+  authorOverride?: GitAuthor,
+): Promise<Record<string, string> | undefined> {
+  if (authorOverride) {
+    return { "user.name": authorOverride.name, "user.email": authorOverride.email };
   }
+  const get = async (key: string) => {
+    const result = await git.runNow(["config", "--get", key], {
+      cwd: repoRoot,
+      read: true,
+      okCodes: [0, 1],
+    });
+    return result.code === 0 ? result.stdout.toString("utf8").trim() : "";
+  };
+  if ((await get("user.name")) && (await get("user.email"))) return undefined;
+  const author = await fallbackAuthor();
+  if (!author)
+    throw new StudioError(
+      409,
+      "GIT_AUTHOR_MISSING",
+      "Git doesn't know who you are (no user.name or user.email). Enter the name and email to save versions with.",
+    );
+  return { "user.name": author.name, "user.email": author.email };
 }
 
 async function deckTitle(deck: DeckEntry): Promise<string> {
