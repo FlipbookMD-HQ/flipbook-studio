@@ -11,6 +11,12 @@ import {
   type CssToken,
 } from "../../shared/cssTokens";
 import { ApiRequestError, createKit, getKit, previewKit, updateKit } from "../api";
+import {
+  KitHistoryDrawer,
+  KitPreviewBanner,
+  kitVersionsKey,
+  type KitHistoryPreview,
+} from "./KitHistoryDrawer";
 import { KitStageLayout } from "./KitStageLayout";
 import { CodeEditor } from "./MarkdownEditor";
 import { ErrorNotice, Shell } from "./Shell";
@@ -150,6 +156,7 @@ export function ThemeEditor() {
   const [saving, setSaving] = useState(false);
   const [copying, setCopying] = useState(false);
   const [saved, setSaved] = useState<string | null>(() => kit.data?.source ?? null);
+  const [historyPreview, setHistoryPreview] = useState<KitHistoryPreview | null>(null);
 
   useEffect(() => {
     if (kit.data) {
@@ -253,6 +260,8 @@ export function ThemeEditor() {
       setSaved(doc.source);
       queryClient.setQueryData(["kit", "theme", scope, name], doc);
       void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+      if (scope === "library")
+        void queryClient.invalidateQueries({ queryKey: kitVersionsKey("theme", doc.ref.name) });
     } catch (reason) {
       setSaveError(asApiError(reason));
     } finally {
@@ -294,6 +303,25 @@ export function ThemeEditor() {
             {builtIn ? "Save as copy…" : saving ? "Saving…" : "Save"}
           </button>
         </>
+      }
+      historySlot={
+        <KitHistoryDrawer
+          kind="theme"
+          name={creating ? null : name}
+          scope={scope}
+          creating={creating}
+          deckId={deckId}
+          hasUnsavedEdits={dirty}
+          previewing={historyPreview}
+          onPreview={setHistoryPreview}
+          onRestored={(doc) => {
+            setSource(doc.source);
+            setBaseHash(doc.hash);
+            setSaved(doc.source);
+            queryClient.setQueryData(["kit", "theme", scope, name], doc);
+            void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+          }}
+        />
       }
       notices={saveError ? <ErrorNotice error={saveError} /> : null}
       inspectorLabel="Theme inspector"
@@ -362,8 +390,15 @@ export function ThemeEditor() {
         </div>
       }
       stageLabel="Sample slides"
-      stageNotices={previewError ? <ErrorNotice error={previewError} /> : null}
-      previewHtml={html}
+      stageNotices={
+        <>
+          {historyPreview ? (
+            <KitPreviewBanner previewing={historyPreview} onExit={() => setHistoryPreview(null)} />
+          ) : null}
+          {previewError ? <ErrorNotice error={previewError} /> : null}
+        </>
+      }
+      previewHtml={historyPreview ? historyPreview.html : html}
       previewTitle="Theme preview"
       previewTestId="theme-preview"
       previewEmpty={<p>Rendering samples…</p>}

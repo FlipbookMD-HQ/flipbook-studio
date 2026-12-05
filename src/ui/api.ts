@@ -61,7 +61,12 @@ import {
   VersionsResponseSchema,
   SaveVersionResponseSchema,
   GitInitResponseSchema,
-  type GitInitRequest,
+  GitInitLibraryResponseSchema,
+  KitVersionsResponseSchema,
+  SaveKitVersionResponseSchema,
+  KitVersionViewResponseSchema,
+  RestoreKitResponseSchema,
+  KitUndoResponseSchema,
   RestoreResponseSchema,
   VersionViewResponseSchema,
   SlideRestoreResponseSchema,
@@ -586,8 +591,48 @@ export const saveVersion = (deckId: string, note: string) =>
     method: "POST",
     body: JSON.stringify({ note }),
   });
-export const initGit = (deckId: string, at: GitInitRequest["at"]) =>
+export const initGit = (deckId: string, at: "deck" | "workspace") =>
   apiFetch("/api/git/init", GitInitResponseSchema, { method: "POST", body: JSON.stringify({ deckId, at }) });
+export const initLibraryGit = () =>
+  apiFetch("/api/git/init", GitInitLibraryResponseSchema, {
+    method: "POST",
+    body: JSON.stringify({ at: "library" }),
+  });
+
+// US-29: library kit version history & restore undo/redo.
+const libraryKitUrl = (kind: KitKind, name: string) =>
+  `/api/kits/library/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`;
+export const getKitVersions = (kind: KitKind, name: string, before: string | null = null) =>
+  apiFetch(
+    `${libraryKitUrl(kind, name)}/versions${before ? `?before=${encodeURIComponent(before)}` : ""}`,
+    KitVersionsResponseSchema,
+  );
+export const saveKitVersion = (kind: KitKind, name: string, note: string) =>
+  apiFetch(`${libraryKitUrl(kind, name)}/versions`, SaveKitVersionResponseSchema, {
+    method: "POST",
+    body: JSON.stringify({ note }),
+  });
+export const getKitVersionView = (kind: KitKind, name: string, sha: string) =>
+  apiFetch(`${libraryKitUrl(kind, name)}/versions/${encodeURIComponent(sha)}`, KitVersionViewResponseSchema);
+export const restoreKitVersion = (
+  kind: KitKind,
+  name: string,
+  sha: string,
+  expectHead: string,
+  forceDiscard = false,
+) =>
+  apiFetch(
+    `${libraryKitUrl(kind, name)}/versions/${encodeURIComponent(sha)}/restore`,
+    RestoreKitResponseSchema,
+    {
+      method: "POST",
+      body: JSON.stringify({ expectHead, ...(forceDiscard ? { forceDiscard: true } : {}) }),
+    },
+  );
+export const getKitUndoHistory = (kind: KitKind, name: string) =>
+  apiFetch(`${libraryKitUrl(kind, name)}/history`, HistorySchema);
+export const undoKit = (kind: KitKind, name: string, direction: "undo" | "redo") =>
+  apiFetch(`${libraryKitUrl(kind, name)}/${direction}`, KitUndoResponseSchema, { method: "POST" });
 
 // US-26: restore a whole deck from a version, or discard its changes.
 export const restoreDeck = (deckId: string, sha: string, expectHead: string) =>

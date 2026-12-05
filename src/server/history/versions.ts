@@ -5,7 +5,7 @@ import type { GitAuthor, HistoryState, Version } from "../../shared/api.js";
 import { StudioError } from "../errors.js";
 import { SKIP_DIRS, journalRoot } from "../journal.js";
 import type { DeckEntry } from "../workspace.js";
-import { GitError, type GitRunner } from "./git.js";
+import { GitError, resolveAuthorConfig, type GitRunner } from "./git.js";
 
 // US-23: a deck's history in git (tech-spec D37). Studio stores nothing: every answer is read
 // from git, all output is parsed from -z (NUL-separated) form, and Save version commits only
@@ -536,7 +536,7 @@ export class DeckHistoryService {
         );
         if (!parseStatus(status.stdout, "").length)
           throw new StudioError(409, "NO_CHANGES", "No changes since the last version.");
-        const config = await resolveGitAuthorConfig(this.git, repoRoot, this.deps.author, authorOverride);
+        const config = await resolveAuthorConfig(this.git, repoRoot, this.deps.author, authorOverride);
         await this.git.runNow(["add", "-A", "--", ...spec], { ...opts, config });
         await this.git.runNow(["commit", "--cleanup=whitespace", "-F", "-", "--", ...spec], {
           ...opts,
@@ -553,40 +553,8 @@ export class DeckHistoryService {
   }
 }
 
-/**
- * Resolves `-c user.name/-c user.email` for a commit:
- * - In `--team` mode (`authorOverride` provided), always injects the signed-in user's name and
- *   email so commits record the real teammate regardless of host machine `git config` (D51).
- * - In solo mode (`authorOverride` omitted), uses git's configured author if present, else
- *   falls back to `fallbackAuthor()` or throws `409 GIT_AUTHOR_MISSING`.
- */
-export async function resolveGitAuthorConfig(
-  git: GitRunner,
-  repoRoot: string,
-  fallbackAuthor: () => Promise<GitAuthor | undefined>,
-  authorOverride?: GitAuthor,
-): Promise<Record<string, string> | undefined> {
-  if (authorOverride) {
-    return { "user.name": authorOverride.name, "user.email": authorOverride.email };
-  }
-  const get = async (key: string) => {
-    const result = await git.runNow(["config", "--get", key], {
-      cwd: repoRoot,
-      read: true,
-      okCodes: [0, 1],
-    });
-    return result.code === 0 ? result.stdout.toString("utf8").trim() : "";
-  };
-  if ((await get("user.name")) && (await get("user.email"))) return undefined;
-  const author = await fallbackAuthor();
-  if (!author)
-    throw new StudioError(
-      409,
-      "GIT_AUTHOR_MISSING",
-      "Git doesn't know who you are (no user.name or user.email). Enter the name and email to save versions with.",
-    );
-  return { "user.name": author.name, "user.email": author.email };
-}
+/** Re-exported alias for teammate git author resolution (D51). */
+export const resolveGitAuthorConfig = resolveAuthorConfig;
 
 async function deckTitle(deck: DeckEntry): Promise<string> {
   try {

@@ -38,6 +38,7 @@ import {
   SaveAsRequestSchema,
   ApplyProposalRequestSchema,
   RenameGroupRequestSchema,
+  RestoreKitRequestSchema,
   KitQuerySchema,
   UpdateKitRequestSchema,
   PresentRequestSchema,
@@ -57,7 +58,8 @@ import {
 } from "../shared/api.js";
 import { deckAssets, deleteAsset, uploadAsset } from "./assets.js";
 import { StudioError } from "./errors.js";
-import { DeckJournal } from "./journal.js";
+import { DeckJournal, KitJournal } from "./journal.js";
+import { LibraryKitHistoryService } from "./history/kits.js";
 import {
   checkApiRequest,
   checkHost,
@@ -255,12 +257,20 @@ export function createApp(options: AppOptions) {
   sweep.unref();
   const chats = new ChatSessionStore();
   const journal = new DeckJournal();
+  const kitJournal = new KitJournal();
   // US-23: version history. Git is checked once, at startup.
   const git = options.git ?? new GitRunner();
   void git.check();
   const versions = new DeckHistoryService({
     git,
     workspace: options.workspace,
+    author: async () => (await settingsStore).current().git?.author,
+  });
+  const kitVersions = new LibraryKitHistoryService({
+    git,
+    workspace: options.workspace,
+    library: options.library,
+    journal: kitJournal,
     author: async () => (await settingsStore).current().git?.author,
   });
   const withGit = <T>(run: () => Promise<T>): Promise<T> =>
@@ -574,9 +584,12 @@ export function createApp(options: AppOptions) {
     return c.json(await withGit(() => versions.save(deck, note, authorOverride)), 201);
   });
   api.post("/git/init", async (c) => {
-    const { deckId, at } = GitInitRequestSchema.parse(await jsonBody(c));
-    const deck = await findDeck(options.workspace, deckId);
-    return c.json({ history: await withGit(() => versions.init(deck, at)) }, 201);
+    const parsed = GitInitRequestSchema.parse(await jsonBody(c));
+    if (parsed.at === "library") {
+      return c.json({ kitHistory: await withGit(() => kitVersions.initLibrary()) }, 201);
+    }
+    const deck = await findDeck(options.workspace, parsed.deckId);
+    return c.json({ history: await withGit(() => versions.init(deck, parsed.at)) }, 201);
   });
   // US-26: restore a whole deck from a version, or discard its changes (D38). One journal step each.
   const restorer = new DeckRestorer({ git, versions, journal });
@@ -749,6 +762,55 @@ export function createApp(options: AppOptions) {
       201,
     ),
   );
+  // US-29: library kit version history & restore undo/redo.
+  const actorAuthor = (c: Context<Env>) => {
+    const user = mode === "team" ? c.get("authUser") : undefined;
+    return user ? { name: user.displayName, email: user.email } : undefined;
+  };
+  api.get("/kits/library/:kind/:name/versions", async (c) => {
+    const kind = parseKind(c.req.param("kind"));
+    const { before, limit } = VersionsQuerySchema.parse({
+      before: c.req.query("before"),
+      limit: c.req.query("limit"),
+    });
+    return c.json(await withGit(() => kitVersions.list(kind, c.req.param("name"), before, limit)));
+  });
+  api.post("/kits/library/:kind/:name/versions", async (c) => {
+    const kind = parseKind(c.req.param("kind"));
+    const { note } = SaveVersionRequestSchema.parse(await jsonBody(c));
+    return c.json(
+      await withGit(() => kitVersions.save(kind, c.req.param("name"), note, actorAuthor(c))),
+      201,
+    );
+  });
+  api.get("/kits/library/:kind/:name/versions/:sha", async (c) => {
+    const kind = parseKind(c.req.param("kind"));
+    const { sha } = RestoreParamsSchema.parse({ sha: c.req.param("sha") });
+    return c.json(await withGit(() => kitVersions.view(kind, c.req.param("name"), sha)));
+  });
+  api.post("/kits/library/:kind/:name/versions/:sha/restore", async (c) => {
+    const kind = parseKind(c.req.param("kind"));
+    const { sha } = RestoreParamsSchema.parse({ sha: c.req.param("sha") });
+    const { expectHead, forceDiscard } = RestoreKitRequestSchema.parse(await jsonBody(c));
+    return c.json(
+      await withGit(() =>
+        kitVersions.restore(kind, c.req.param("name"), sha, expectHead, forceDiscard, actorKey(c)),
+      ),
+    );
+  });
+  api.get("/kits/library/:kind/:name/history", async (c) => {
+    const kind = parseKind(c.req.param("kind"));
+    return c.json(await kitVersions.undoHistory(kind, c.req.param("name"), actorKey(c)));
+  });
+  api.post("/kits/library/:kind/:name/undo", async (c) => {
+    const kind = parseKind(c.req.param("kind"));
+    return c.json(await kitVersions.undoOrRedo(kind, c.req.param("name"), "undo", actorKey(c)));
+  });
+  api.post("/kits/library/:kind/:name/redo", async (c) => {
+    const kind = parseKind(c.req.param("kind"));
+    return c.json(await kitVersions.undoOrRedo(kind, c.req.param("name"), "redo", actorKey(c)));
+  });
+
   // US-7: kits.
   api.post("/kits/:kind/preview", async (c) => {
     const kind = parseKind(c.req.param("kind"));

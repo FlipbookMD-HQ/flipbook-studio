@@ -67,6 +67,8 @@ export const ERROR_CODES = [
   // US-26: restore a whole deck from a version.
   "DECK_DIRTY",
   "VERSION_STALE",
+  // US-29: library kit version history.
+  "KIT_DIRTY",
   // US-22: team mode authentication and RBAC.
   "AUTH_SETUP_REQUIRED",
   "AUTH_ALREADY_SETUP",
@@ -943,9 +945,67 @@ export const SaveVersionRequestSchema = z.object({
 });
 export const SaveVersionResponseSchema = z.object({ version: VersionSchema, history: HistoryStateSchema });
 export type SaveVersionResponse = z.infer<typeof SaveVersionResponseSchema>;
-export const GitInitRequestSchema = z.object({ deckId: z.string(), at: z.enum(["deck", "workspace"]) });
+export const GitInitRequestSchema = z.union([
+  z.object({ deckId: z.string(), at: z.enum(["deck", "workspace"]) }),
+  z.object({ at: z.literal("library") }),
+]);
 export type GitInitRequest = z.infer<typeof GitInitRequestSchema>;
 export const GitInitResponseSchema = z.object({ history: HistoryStateSchema });
+
+// US-29: library kit version history (tech-spec D48).
+export const LibraryKitKindSchema = KitKindSchema;
+export type LibraryKitKind = z.infer<typeof LibraryKitKindSchema>;
+export const KitVersionSchema = z.object({
+  sha: z.string(),
+  note: z.string(),
+  author: z.string(),
+  time: z.string(),
+});
+export type KitVersion = z.infer<typeof KitVersionSchema>;
+export const KitHistoryStateSchema = z.object({
+  state: z.enum(["ready", "no-repo", "no-git", "unsupported"]),
+  reason: z.string().nullable(),
+  repoRoot: z.string().nullable(),
+  canInit: z.object({ library: z.boolean() }),
+  head: KitVersionSchema.nullable(),
+  dirty: z.boolean(),
+});
+export type KitHistoryState = z.infer<typeof KitHistoryStateSchema>;
+export const GitInitLibraryResponseSchema = z.object({ kitHistory: KitHistoryStateSchema });
+export type GitInitLibraryResponse = z.infer<typeof GitInitLibraryResponseSchema>;
+export const KitVersionsResponseSchema = z.object({
+  history: KitHistoryStateSchema,
+  versions: z.array(KitVersionSchema),
+  next: z.string().nullable(),
+});
+export type KitVersionsResponse = z.infer<typeof KitVersionsResponseSchema>;
+export const SaveKitVersionResponseSchema = z.object({
+  version: KitVersionSchema,
+  history: KitHistoryStateSchema,
+});
+export type SaveKitVersionResponse = z.infer<typeof SaveKitVersionResponseSchema>;
+export const KitVersionViewResponseSchema = z.object({
+  version: KitVersionSchema,
+  source: z.string(),
+  html: z.string(),
+});
+export type KitVersionViewResponse = z.infer<typeof KitVersionViewResponseSchema>;
+export const RestoreKitRequestSchema = z.object({
+  expectHead: z.string().regex(SHA, "Not a version ID."),
+  forceDiscard: z.boolean().optional(),
+});
+export type RestoreKitRequest = z.infer<typeof RestoreKitRequestSchema>;
+export const RestoreKitResponseSchema = z.object({
+  kit: KitDocSchema,
+  history: KitHistoryStateSchema,
+  undo: HistorySchema,
+});
+export type RestoreKitResponse = z.infer<typeof RestoreKitResponseSchema>;
+export const KitUndoResponseSchema = z.object({
+  kit: KitDocSchema,
+  undo: HistorySchema,
+});
+export type KitUndoResponse = z.infer<typeof KitUndoResponseSchema>;
 
 // US-26: restore a whole deck from a version, or discard its changes (tech-spec D38, D42).
 // Both are one undoable journal step; neither makes a commit or changes HEAD, refs or the index.

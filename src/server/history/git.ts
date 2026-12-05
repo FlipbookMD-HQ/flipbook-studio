@@ -2,6 +2,9 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import type { GitAuthor } from "../../shared/api.js";
+import { StudioError } from "../errors.js";
+
 // US-23 (tech-spec D36, D43): every git call Studio makes goes through here. `git` runs through
 // spawn with an argument array (no shell), a fixed environment, `-c core.fsmonitor=false`, a
 // timeout and one queue per repository. Studio never changes git config, pushes or rewrites refs.
@@ -282,4 +285,38 @@ export class GitRunner {
       child.stdin.end(opts.input ?? undefined);
     });
   }
+}
+
+/**
+ * Resolves `-c user.name/-c user.email` for a git commit.
+ * If `authorOverride` is provided (e.g. active team user in US-34), it takes precedence.
+ * Otherwise uses git config if both `user.name` and `user.email` are set, falling back to `fallbackAuthor`.
+ */
+export async function resolveAuthorConfig(
+  git: GitRunner,
+  repoRoot: string,
+  fallbackAuthor: () => Promise<GitAuthor | undefined>,
+  authorOverride?: GitAuthor,
+): Promise<Record<string, string> | undefined> {
+  if (authorOverride) {
+    return { "user.name": authorOverride.name, "user.email": authorOverride.email };
+  }
+  const get = async (key: string) => {
+    const result = await git.runNow(["config", "--get", key], {
+      cwd: repoRoot,
+      read: true,
+      okCodes: [0, 1],
+    });
+    return result.code === 0 ? result.stdout.toString("utf8").trim() : "";
+  };
+  if ((await get("user.name")) && (await get("user.email"))) return undefined;
+  const author = await fallbackAuthor();
+  if (!author) {
+    throw new StudioError(
+      409,
+      "GIT_AUTHOR_MISSING",
+      "Git doesn't know who you are (no user.name or user.email). Enter the name and email to save versions with.",
+    );
+  }
+  return { "user.name": author.name, "user.email": author.email };
 }
