@@ -147,6 +147,17 @@ export const SlideDraftSchema = z.object({
 });
 export type SlideDraft = z.infer<typeof SlideDraftSchema>;
 
+// Source-map block returned alongside slide previews (US-38, D56).
+export const SourceMapBlockKindSchema = z.enum(["heading", "paragraph", "list_item", "blockquote", "code"]);
+export type SourceMapBlockKind = z.infer<typeof SourceMapBlockKindSchema>;
+export const SourceMapBlockSchema = z.object({
+  line: z.number().int().positive(),
+  endLine: z.number().int().positive(),
+  kind: SourceMapBlockKindSchema,
+  text: z.string(),
+});
+export type SourceMapBlock = z.infer<typeof SourceMapBlockSchema>;
+
 // `title` and `template` are as rendered; `draft` is what the file says. `html` is a standalone,
 // script-free document for a sandboxed iframe. `file` is the key into DeckDetail.hashes.
 export const SlideDocSchema = z.object({
@@ -161,6 +172,7 @@ export const SlideDocSchema = z.object({
   /** The slide's source as violations name it (a manifest path, or "slide N" in a single file). */
   source: z.string(),
   violations: z.array(ViolationSchema),
+  sourceMap: z.array(SourceMapBlockSchema),
 });
 export type SlideDoc = z.infer<typeof SlideDocSchema>;
 
@@ -226,7 +238,11 @@ export const PreviewRequestSchema = z.object({
   slideId: z.string().nullable(),
   draft: SlideDraftSchema.nullable(),
 });
-export const PreviewResponseSchema = z.object({ html: z.string(), violations: z.array(ViolationSchema) });
+export const PreviewResponseSchema = z.object({
+  html: z.string(),
+  violations: z.array(ViolationSchema),
+  sourceMap: z.array(SourceMapBlockSchema),
+});
 
 // PUT /api/decks/:id/slides/:slideId (US-3).
 export const SaveSlideRequestSchema = z.object({ baseHash: Hash, draft: SlideDraftSchema });

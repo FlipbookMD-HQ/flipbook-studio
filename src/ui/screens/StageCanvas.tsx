@@ -1,7 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import type { ApiError, Violation } from "../../shared/api";
+import type { ApiError, SourceMapBlock, SourceMapBlockKind, Violation } from "../../shared/api";
 import { ErrorNotice } from "./Shell";
 import { SlideViolations } from "./Violations";
+
+const KIND_LABELS: Record<SourceMapBlockKind, string> = {
+  heading: "Heading",
+  paragraph: "Paragraph",
+  list_item: "List item",
+  blockquote: "Quote",
+  code: "Code",
+};
+
+function blockPreviewText(text: string): string {
+  const firstLine = text.split("\n")[0]?.trim() ?? "";
+  if (!firstLine) return "(empty)";
+  return firstLine.length > 90 ? `${firstLine.slice(0, 89)}…` : firstLine;
+}
 
 export interface StageAspect {
   id: string;
@@ -69,6 +83,8 @@ export function StageCanvas({
   locked,
   onPrevSlide,
   onNextSlide,
+  sourceMap = [],
+  onJumpToLine,
 }: {
   preview: string | null;
   previewError: ApiError | null;
@@ -85,9 +101,33 @@ export function StageCanvas({
   locked: boolean;
   onPrevSlide: () => void;
   onNextSlide: () => void;
+  sourceMap?: SourceMapBlock[];
+  onJumpToLine?: (line: number) => void;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [containerSize, setContainerSize] = useState({ width: 800, height: 640 });
+  const [inspectOpen, setInspectOpen] = useState(false);
+  const [altHeld, setAltHeld] = useState(false);
+
+  useEffect(() => {
+    if (!onJumpToLine) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Alt") setAltHeld(true);
+      if (event.key === "Escape") setInspectOpen(false);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "Alt") setAltHeld(false);
+    };
+    const onBlur = () => setAltHeld(false);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [onJumpToLine]);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -170,6 +210,19 @@ export function StageCanvas({
               </button>
             ))}
           </div>
+
+          {onJumpToLine ? (
+            <button
+              type="button"
+              className="ghost small"
+              data-testid="stage-jump-toggle"
+              aria-pressed={inspectOpen}
+              title="Select a slide block to jump to its Markdown line (or Alt+Click the stage)"
+              onClick={() => setInspectOpen((open) => !open)}
+            >
+              Jump to line
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -200,7 +253,66 @@ export function StageCanvas({
               transformOrigin: "top left",
             }}
           />
+          {onJumpToLine && altHeld && !inspectOpen ? (
+            <div
+              className="stage-alt-capture"
+              aria-hidden="true"
+              onClick={(event) => {
+                if (event.altKey) {
+                  event.preventDefault();
+                  setInspectOpen(true);
+                }
+              }}
+            />
+          ) : null}
         </div>
+
+        {onJumpToLine && inspectOpen ? (
+          <div
+            className="stage-jump-overlay"
+            role="region"
+            aria-label="Slide block inspector"
+            data-testid="stage-jump-overlay"
+          >
+            <div className="stage-jump-head">
+              <strong>Jump to Markdown line</strong>
+              <button
+                type="button"
+                className="ghost small"
+                aria-label="Close block inspector"
+                onClick={() => setInspectOpen(false)}
+              >
+                ✕
+              </button>
+            </div>
+            {sourceMap.length ? (
+              <ul className="stage-jump-list">
+                {sourceMap.map((block, index) => (
+                  <li key={`${block.kind}-${block.line}-${index}`}>
+                    <button
+                      type="button"
+                      className="stage-jump-item"
+                      data-testid="source-map-block"
+                      data-kind={block.kind}
+                      data-line={block.line}
+                      data-end-line={block.endLine}
+                      onClick={() => onJumpToLine(block.line)}
+                    >
+                      <span className="stage-jump-kind">{KIND_LABELS[block.kind]}</span>
+                      <span className="mono stage-jump-line">
+                        L{block.line}
+                        {block.endLine > block.line ? `–${block.endLine}` : ""}
+                      </span>
+                      <span className="stage-jump-text">{blockPreviewText(block.text)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted stage-jump-empty">No mapped blocks on this slide.</p>
+            )}
+          </div>
+        ) : null}
       </div>
 
       {previewError && !templateError ? (

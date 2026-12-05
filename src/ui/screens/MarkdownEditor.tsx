@@ -6,6 +6,26 @@ import { css } from "@codemirror/lang-css";
 /** Files dropped or pasted into the editor, with the document position they landed at. */
 export type FilesHandler = (files: File[], pos: number) => void;
 
+/** Imperative line-jump request (increment `seq` to re-trigger on the same line). */
+export interface LineJumpTarget {
+  line: number;
+  seq: number;
+}
+
+/**
+ * Moves CodeMirror's selection to the 1-based `lineNumber`, scrolls it into view, and focuses
+ * the editor. Out-of-range line numbers are clamped to `[1, doc.lines]`.
+ */
+export function scrollEditorToLine(editor: EditorView, lineNumber: number): void {
+  const clamped = Math.max(1, Math.min(editor.state.doc.lines, Math.trunc(lineNumber)));
+  const line = editor.state.doc.line(clamped);
+  editor.dispatch({
+    selection: { anchor: line.from, head: line.to },
+    effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+  });
+  editor.focus();
+}
+
 /**
  * A controlled CodeMirror 6 Markdown editor. External value changes (reload) replace the document.
  * `viewRef` exposes the editor (cursor, inserts); `onFiles` takes dropped or pasted files (US-16).
@@ -15,11 +35,13 @@ export function MarkdownEditor({
   onChange,
   viewRef,
   onFiles,
+  jumpToLine,
 }: {
   value: string;
   onChange: (value: string) => void;
   viewRef?: MutableRefObject<EditorView | null>;
   onFiles?: FilesHandler;
+  jumpToLine?: LineJumpTarget | null;
 }) {
   return (
     <CodeEditor
@@ -29,6 +51,7 @@ export function MarkdownEditor({
       label="Markdown"
       viewRef={viewRef}
       onFiles={onFiles}
+      jumpToLine={jumpToLine}
     />
   );
 }
@@ -43,6 +66,7 @@ export function CodeEditor({
   label,
   viewRef,
   onFiles,
+  jumpToLine,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -51,11 +75,13 @@ export function CodeEditor({
   label: string;
   viewRef?: MutableRefObject<EditorView | null>;
   onFiles?: FilesHandler;
+  jumpToLine?: LineJumpTarget | null;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const latest = useRef(onChange);
   const latestFiles = useRef(onFiles);
+  const lastJumpSeq = useRef<number | null>(null);
   // Keep the callbacks current for the editor's listeners, outside render.
   useLayoutEffect(() => {
     latest.current = onChange;
@@ -112,6 +138,13 @@ export function CodeEditor({
       editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: value } });
     }
   }, [value]);
+
+  useEffect(() => {
+    const editor = view.current;
+    if (!editor || !jumpToLine || lastJumpSeq.current === jumpToLine.seq) return;
+    lastJumpSeq.current = jumpToLine.seq;
+    scrollEditorToLine(editor, jumpToLine.line);
+  }, [jumpToLine, value]);
 
   return <div ref={host} className="markdown-editor" data-testid={`${language}-editor`} />;
 }
