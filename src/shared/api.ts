@@ -1056,6 +1056,69 @@ export const SlideRestoreResponseSchema = z.object({
 });
 export type SlideRestoreResponse = z.infer<typeof SlideRestoreResponseSchema>;
 
+// US-28: compare two deck versions side by side (tech-spec D47).
+export const VersionRefSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("version"), sha: z.string().regex(SHA, "Not a version ID.") }),
+  z.object({ kind: z.literal("now") }),
+]);
+export type VersionRef = z.infer<typeof VersionRefSchema>;
+
+export const CompareSlideStatusSchema = z.enum(["same", "changed", "added", "removed"]);
+export type CompareSlideStatus = z.infer<typeof CompareSlideStatusSchema>;
+
+export const CompareChangedFieldSchema = z.enum([
+  "markdown",
+  "title",
+  "template",
+  "type",
+  "notes",
+  "directives",
+]);
+export type CompareChangedField = z.infer<typeof CompareChangedFieldSchema>;
+
+export const ComparedSlideSideSchema = z.object({
+  slideId: z.string(),
+  index: z.number().int().nonnegative(),
+  title: z.string(),
+  draft: SlideDraftSchema,
+  previewUrl: z.string(),
+});
+export type ComparedSlideSide = z.infer<typeof ComparedSlideSideSchema>;
+
+export const ComparedSlideSchema = z.object({
+  key: z.string(),
+  status: CompareSlideStatusSchema,
+  left: ComparedSlideSideSchema.nullable(),
+  right: ComparedSlideSideSchema.nullable(),
+  changedFields: z.array(CompareChangedFieldSchema),
+});
+export type ComparedSlide = z.infer<typeof ComparedSlideSchema>;
+
+export const DeckComparisonSchema = z.object({
+  deckId: z.string(),
+  left: z.object({ ref: VersionRefSchema, version: VersionSchema.nullable(), title: z.string() }),
+  right: z.object({
+    ref: VersionRefSchema,
+    version: VersionSchema.nullable(),
+    title: z.string(),
+    dirty: z.boolean(),
+  }),
+  summary: z.object({
+    same: z.number().int().nonnegative(),
+    changed: z.number().int().nonnegative(),
+    added: z.number().int().nonnegative(),
+    removed: z.number().int().nonnegative(),
+  }),
+  slides: z.array(ComparedSlideSchema),
+});
+export type DeckComparison = z.infer<typeof DeckComparisonSchema>;
+
+export const CompareEndpointSchema = z.union([z.literal("now"), z.string().regex(SHA, "Not a version ID.")]);
+export const CompareQuerySchema = z.object({
+  from: CompareEndpointSchema,
+  to: CompareEndpointSchema.default("now"),
+});
+
 // US-22: team mode authentication, users & RBAC.
 export const CSRF_HEADER = "x-flipbook-csrf";
 export const SESSION_COOKIE = "flipbook_session";

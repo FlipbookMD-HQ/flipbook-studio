@@ -202,7 +202,18 @@ describe("US-29 library kit git history", () => {
     // Commit an invalid group YAML, then a valid one.
     await write(library, { "templates/social.yml": "name: social\nblueprint: not_an_object\n" });
     git(library, "add", "templates/social.yml");
-    git(library, "commit", "-m", "corrupt", "--", "templates/social.yml");
+    git(
+      library,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-m",
+      "corrupt",
+      "--",
+      "templates/social.yml",
+    );
     const badSha = git(library, "rev-parse", "HEAD").trim();
 
     await write(library, { "templates/social.yml": GROUP_V2 });

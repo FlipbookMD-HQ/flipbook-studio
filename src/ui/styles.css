@@ -4166,3 +4166,209 @@ a.button.primary:active,
   justify-content: space-between;
   gap: 0.75rem;
 }
+
+/* ---------- US-28: Side-by-side deck version compare stage ---------- */
+.history-compare-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.compare-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+  overflow: auto;
+}
+.compare-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--line);
+}
+.compare-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.compare-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+}
+.compare-select select {
+  max-width: 15rem;
+}
+.compare-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.compare-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.compare-blocked-msg {
+  margin-left: auto;
+  color: var(--danger);
+  font-weight: 600;
+}
+.compare-single-note {
+  margin: 0;
+  font-size: 0.82rem;
+}
+.compare-body {
+  display: grid;
+  grid-template-columns: 14rem 1fr;
+  gap: 1rem;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.compare-slide-list {
+  border-right: 1px solid var(--line);
+  padding-right: 0.75rem;
+  overflow: auto;
+}
+.compare-slide-list ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+.compare-slide-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  text-align: left;
+  padding: 0.45rem 0.55rem;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid transparent;
+  font-size: 0.82rem;
+}
+.compare-slide-btn.active {
+  border-color: var(--accent);
+  background: var(--panel-high);
+}
+.compare-slide-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compare-identical {
+  display: grid;
+  gap: 0.4rem;
+  justify-items: start;
+}
+.compare-detail {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  overflow: auto;
+}
+.compare-previews {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+.compare-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  min-width: 0;
+}
+.compare-pane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+}
+.compare-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  max-height: 22rem;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-deep);
+}
+.compare-frame iframe {
+  width: 1080px;
+  height: 1350px;
+  border: 0;
+  transform: scale(0.24);
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.compare-empty-preview {
+  display: grid;
+  place-items: center;
+  min-height: 12rem;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  padding: 1rem;
+  text-align: center;
+}
+.compare-field-diffs {
+  margin: 0 0 0.5rem;
+  padding: 0.6rem 0.75rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+}
+.compare-field-row {
+  display: grid;
+  grid-template-columns: 8rem 1fr;
+  gap: 0.5rem;
+}
+.compare-field-row dt {
+  font-weight: 600;
+  color: var(--muted);
+}
+.compare-field-row dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.compare-val-old {
+  color: var(--danger);
+}
+.compare-val-new {
+  color: var(--accent);
+}
+@media (max-width: 900px) {
+  .compare-body {
+    grid-template-columns: 1fr;
+  }
+  .compare-slide-list {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding-right: 0;
+    padding-bottom: 0.6rem;
+  }
+  .compare-previews {
+    grid-template-columns: 1fr;
+  }
+}
