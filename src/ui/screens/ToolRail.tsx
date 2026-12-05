@@ -66,15 +66,19 @@ function ToolIcon({ id }: { id: StudioToolId }) {
 export function ToolRail({
   active,
   violationCount,
+  readOnly,
   onSelect,
 }: {
   active: StudioToolId | null;
   violationCount: number;
+  readOnly?: boolean;
   onSelect: (id: StudioToolId) => void;
 }) {
+  const tools = readOnly ? STUDIO_TOOLS.filter((t) => t.id === "violations") : STUDIO_TOOLS;
+  if (tools.length === 0) return null;
   return (
     <aside className="tool-rail" aria-label="Deck tools" data-testid="tool-rail">
-      {STUDIO_TOOLS.map((tool) => {
+      {tools.map((tool) => {
         const pressed = active === tool.id;
         return (
           <button

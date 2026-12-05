@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { ApiRequestError, getWorkspace } from "../api";
+import { useAuth } from "../auth";
 import type { DeckSummary } from "../../shared/api";
 import { ErrorNotice, Shell } from "./Shell";
 import { NewDeckDialog } from "./NewDeckDialog";
@@ -101,7 +102,15 @@ export function DeckCard({ deck }: { deck: DeckSummary }) {
   );
 }
 
-export function WorkspaceEmptyState({ root, onCreate }: { root: string; onCreate: () => void }) {
+export function WorkspaceEmptyState({
+  root,
+  onCreate,
+  readOnly,
+}: {
+  root: string;
+  onCreate: () => void;
+  readOnly?: boolean;
+}) {
   return (
     <section className="empty empty-hero" data-testid="empty-state">
       <div className="empty-icon" aria-hidden="true">
@@ -124,9 +133,11 @@ export function WorkspaceEmptyState({ root, onCreate }: { root: string; onCreate
         Studio lists <code>*.slide.md</code> files and folders with a <code>presentation.yml</code> in{" "}
         <code>{root}</code>.
       </p>
-      <button type="button" className="primary" onClick={onCreate}>
-        New deck
-      </button>
+      {readOnly ? null : (
+        <button type="button" className="primary" onClick={onCreate}>
+          New deck
+        </button>
+      )}
     </section>
   );
 }
@@ -134,6 +145,8 @@ export function WorkspaceEmptyState({ root, onCreate }: { root: string; onCreate
 type Sort = "title" | "slides" | "path";
 
 export function WorkspaceScreen() {
+  const auth = useAuth();
+  const isViewer = auth?.session?.mode === "team" && auth.session.user?.role === "viewer";
   const workspace = useQuery({ queryKey: ["workspace"], queryFn: getWorkspace });
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState("");
@@ -167,9 +180,15 @@ export function WorkspaceScreen() {
   return (
     <Shell
       actions={
-        <button type="button" className="primary" onClick={() => setCreating(true)}>
-          + New deck
-        </button>
+        isViewer ? (
+          <span className="tag" data-testid="viewer-readonly-badge">
+            Read-only viewer
+          </span>
+        ) : (
+          <button type="button" className="primary" onClick={() => setCreating(true)}>
+            + New deck
+          </button>
+        )
       }
     >
       <section className="canva-hero">
@@ -180,15 +199,17 @@ export function WorkspaceScreen() {
             {decks.length === 1 ? "deck" : "decks"} ({totalSlides} slides) ready in your workspace.
           </p>
         </div>
-        <div className="canva-hero-actions">
-          <button type="button" className="hero-cta" onClick={() => setCreating(true)}>
-            + Create a deck
-          </button>
-        </div>
+        {isViewer ? null : (
+          <div className="canva-hero-actions">
+            <button type="button" className="hero-cta" onClick={() => setCreating(true)}>
+              + Create a deck
+            </button>
+          </div>
+        )}
       </section>
 
       {decks.length === 0 ? (
-        <WorkspaceEmptyState root={root} onCreate={() => setCreating(true)} />
+        <WorkspaceEmptyState root={root} onCreate={() => setCreating(true)} readOnly={isViewer} />
       ) : (
         <>
           <div className="canva-toolbar">

@@ -3,10 +3,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import {
+  DeckAccessRuleSchema,
   DisplayNameSchema,
   TeamEmailSchema,
   UserRoleSchema,
   UsernameSchema,
+  type DeckAccessRule,
   type TeamUserView,
   type UserRole,
 } from "../../shared/api.js";
@@ -52,6 +54,7 @@ const AuthDataSchema = z.object({
   version: z.literal(1),
   users: z.array(TeamUserSchema),
   sessions: z.array(AuthSessionSchema),
+  deckAccess: z.record(z.string(), DeckAccessRuleSchema).optional().default({}),
 });
 
 export interface TeamUser {
@@ -80,6 +83,7 @@ interface AuthData {
   version: 1;
   users: TeamUser[];
   sessions: AuthSession[];
+  deckAccess: Record<string, DeckAccessRule>;
 }
 
 export class AuthStoreCorruptError extends Error {
@@ -124,7 +128,7 @@ export interface AuthStoreOptions {
  * Never created or read in solo mode.
  */
 export class AuthStore {
-  private data: AuthData = { version: 1, users: [], sessions: [] };
+  private data: AuthData = { version: 1, users: [], sessions: [], deckAccess: {} };
   private queue: Promise<void> = Promise.resolve();
   private readonly now: () => number;
   readonly file: string;
@@ -231,6 +235,41 @@ export class AuthStore {
 
   listUsers(): TeamUserView[] {
     return this.data.users.map(toUserView);
+  }
+
+  getDeckAccess(deckId: string): DeckAccessRule {
+    return this.data.deckAccess[deckId] ?? { mode: "all" };
+  }
+
+  listDeckAccess(): Record<string, DeckAccessRule> {
+    const out: Record<string, DeckAccessRule> = {};
+    for (const [deckId, rule] of Object.entries(this.data.deckAccess)) {
+      out[deckId] =
+        rule.mode === "allowlist" ? { mode: "allowlist", userIds: [...rule.userIds] } : { mode: "all" };
+    }
+    return out;
+  }
+
+  canAccessDeck(user: Pick<TeamUserView, "id" | "role">, deckId: string): boolean {
+    if (user.role === "admin") return true;
+    const rule = this.data.deckAccess[deckId];
+    if (!rule || rule.mode === "all") return true;
+    return rule.userIds.includes(user.id);
+  }
+
+  async setDeckAccess(deckId: string, rule: DeckAccessRule): Promise<DeckAccessRule> {
+    return this.enqueue(async () => {
+      if (rule.mode === "all") {
+        delete this.data.deckAccess[deckId];
+      } else {
+        this.data.deckAccess[deckId] = {
+          mode: "allowlist",
+          userIds: [...new Set(rule.userIds)],
+        };
+      }
+      await this.writeFile();
+      return this.getDeckAccess(deckId);
+    });
   }
 
   async setupAdmin(input: {

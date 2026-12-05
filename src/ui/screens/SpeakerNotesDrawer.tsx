@@ -1,11 +1,13 @@
 export function SpeakerNotesDrawer({
   open,
   notes,
+  readOnly,
   onToggle,
   onChange,
 }: {
   open: boolean;
   notes: string;
+  readOnly?: boolean;
   onToggle: () => void;
   onChange: (notes: string) => void;
 }) {
@@ -24,8 +26,11 @@ export function SpeakerNotesDrawer({
         aria-label="Speaker notes"
         rows={3}
         value={notes}
-        placeholder="Add presenter notes for this slide…"
-        onChange={(event) => onChange(event.target.value)}
+        readOnly={readOnly}
+        placeholder={readOnly ? "No speaker notes on this slide." : "Add presenter notes for this slide…"}
+        onChange={(event) => {
+          if (!readOnly) onChange(event.target.value);
+        }}
       />
     </section>
   );

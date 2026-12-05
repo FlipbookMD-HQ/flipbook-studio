@@ -3,7 +3,13 @@ import type { AuthMePatchRequest, TeamUserView } from "../../shared/api";
 import { ApiRequestError, updateAuthMe } from "../api";
 import { useAuth } from "../auth";
 
-export function ProfileDialog({
+export function roleLabel(role: "admin" | "member" | "viewer"): string {
+  if (role === "admin") return "Admin";
+  if (role === "viewer") return "Viewer";
+  return "Member";
+}
+
+function ProfileDialog({
   open,
   user,
   onSaved,
@@ -87,8 +93,8 @@ export function ProfileDialog({
     >
       <h2 id="profile-dialog-title">Account settings</h2>
       <p className="muted">
-        Signed in as <code>@{user.username}</code> ({user.role === "admin" ? "Admin" : "Member"}). Your
-        display name and git email are recorded on every version you save.
+        Signed in as <code>@{user.username}</code> ({roleLabel(user.role)}). Your display name and git email
+        are recorded on every version you save.
       </p>
       <form className="auth-form" onSubmit={handleSubmit}>
         <label className="field">
@@ -162,7 +168,7 @@ export function AccountMenu() {
     <>
       <div className="account-chip" data-testid="team-account-chip">
         <span className="account-name">{user.displayName}</span>
-        <span className="tag">{user.role === "admin" ? "Admin" : "Member"}</span>
+        <span className="tag">{roleLabel(user.role)}</span>
         <button
           type="button"
           className="link"

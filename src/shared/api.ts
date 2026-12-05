@@ -1119,11 +1119,28 @@ export const CompareQuerySchema = z.object({
   to: CompareEndpointSchema.default("now"),
 });
 
-// US-22: team mode authentication, users & RBAC.
+// US-22, US-36: team mode authentication, users, RBAC & per-deck ACLs.
 export const CSRF_HEADER = "x-flipbook-csrf";
 export const SESSION_COOKIE = "flipbook_session";
-export const UserRoleSchema = z.enum(["admin", "member"]);
+export const UserRoleSchema = z.enum(["admin", "member", "viewer"]);
 export type UserRole = z.infer<typeof UserRoleSchema>;
+
+export const DeckAccessRuleSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("all") }).strict(),
+  z.object({ mode: z.literal("allowlist"), userIds: z.array(z.string().min(1)) }).strict(),
+]);
+export type DeckAccessRule = z.infer<typeof DeckAccessRuleSchema>;
+
+export const TeamDeckAccessResponseSchema = z.object({
+  deckAccess: z.record(z.string(), DeckAccessRuleSchema),
+});
+export type TeamDeckAccessResponse = z.infer<typeof TeamDeckAccessResponseSchema>;
+
+export const UpdateDeckAccessResponseSchema = z.object({
+  deckId: z.string(),
+  rule: DeckAccessRuleSchema,
+});
+export type UpdateDeckAccessResponse = z.infer<typeof UpdateDeckAccessResponseSchema>;
 
 export const UsernameSchema = z
   .string()

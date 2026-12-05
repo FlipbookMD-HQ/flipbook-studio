@@ -11,6 +11,7 @@ import {
   previewSlide,
   saveSlide,
 } from "../api";
+import { useAuth } from "../auth";
 import type { ApiError, DeckDetail, SlideDraft, Version, Violation } from "../../shared/api";
 import { altFromPath, hasImage, imageInsertion, imageLine, replaceFirstImage } from "../images";
 import { AiPanel } from "./AiPanel";
@@ -59,6 +60,8 @@ export function DeckStudioScreen() {
   const queryClient = useQueryClient();
   const duplicated = useLocation().state as { duplicatedFrom?: string; skipped?: string[] } | null;
 
+  const auth = useAuth();
+  const isViewer = auth?.session?.mode === "team" && auth.session.user?.role === "viewer";
   const deck = useQuery({ queryKey: ["deck", id], queryFn: () => getDeck(id) });
   const workspace = useQuery({ queryKey: ["workspace"], queryFn: getWorkspace });
   const exportsInfo = useQuery({ queryKey: ["exports", id], queryFn: () => getExports(id) });
@@ -93,7 +96,7 @@ export function DeckStudioScreen() {
   const loadedFor = useRef<string | null>(null);
 
   // Stage & studio shell state (kept alive across slide and tool switches).
-  const [activeTool, setActiveTool] = useState<StudioToolId | null>("write");
+  const [activeTool, setActiveTool] = useState<StudioToolId | null>(() => (isViewer ? null : "write"));
   const [notesOpen, setNotesOpen] = useState(false);
   const [compare, setCompare] = useState<{ from: string; to: string; versions: Version[] } | null>(null);
   const [zoom, setZoom] = useState<ZoomMode>("fit");
@@ -218,6 +221,7 @@ export function DeckStudioScreen() {
 
   // Cmd/Ctrl+S saves the active slide.
   useEffect(() => {
+    if (isViewer) return;
     function onKey(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
@@ -226,7 +230,7 @@ export function DeckStudioScreen() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [save]);
+  }, [save, isViewer]);
 
   // Guard leaving the deck or switching routes while dirty.
   const blocker = useBlocker(
@@ -344,16 +348,30 @@ export function DeckStudioScreen() {
       }
       actions={
         <div className="studio-top-actions">
-          <span className={dirty ? "status dirty" : "status"} data-testid="save-status">
-            {saving ? "Saving…" : dirty ? "Unsaved changes" : "Saved"}
-          </span>
-          <button type="button" className="primary" disabled={!dirty || saving} onClick={() => void save()}>
-            Save
-          </button>
-          <DuplicateDeckButton deckId={data.id} />
+          {isViewer ? (
+            <span className="tag" data-testid="viewer-readonly-badge">
+              Read-only viewer
+            </span>
+          ) : (
+            <>
+              <span className={dirty ? "status dirty" : "status"} data-testid="save-status">
+                {saving ? "Saving…" : dirty ? "Unsaved changes" : "Saved"}
+              </span>
+              <button
+                type="button"
+                className="primary"
+                disabled={!dirty || saving}
+                onClick={() => void save()}
+              >
+                Save
+              </button>
+              <DuplicateDeckButton deckId={data.id} />
+            </>
+          )}
           <DeckActions
             deckId={data.id}
             slideIndex={slide.index}
+            readOnly={isViewer}
             undoBlocked={dirty || saving ? "Save or discard your edits first" : null}
             onUndo={(result) => {
               loadedFor.current = null;
@@ -425,12 +443,13 @@ export function DeckStudioScreen() {
 
         <div className="studio-workspace">
           <ToolRail
-            active={activeTool}
+            active={isViewer && activeTool !== "violations" ? null : activeTool}
             violationCount={data.hasBlueprint ? violations.length : 0}
+            readOnly={isViewer}
             onSelect={(toolId) => setActiveTool((current) => (current === toolId ? null : toolId))}
           />
 
-          {activeTool ? (
+          {activeTool && (!isViewer || activeTool === "violations") ? (
             <aside className="studio-drawer" aria-label="Tool drawer" data-testid={`drawer-${activeTool}`}>
               <div className="studio-drawer-head">
                 <h2>
@@ -711,6 +730,7 @@ export function DeckStudioScreen() {
             violations={violations}
             currentId={slideId}
             locked={dirty || saving}
+            readOnly={isViewer}
             onSelect={(targetId) => {
               if (targetId !== slideId) loadedFor.current = null;
             }}
@@ -782,6 +802,7 @@ export function DeckStudioScreen() {
             <SpeakerNotesDrawer
               open={notesOpen}
               notes={draft.notes}
+              readOnly={isViewer}
               onToggle={() => setNotesOpen((v) => !v)}
               onChange={(notes) => update({ notes })}
             />

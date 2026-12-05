@@ -15,6 +15,7 @@ import {
   CreateDeckRequestSchema,
   CreateTeamUserRequestSchema,
   CSRF_HEADER,
+  DeckAccessRuleSchema,
   PatchDeckRequestSchema,
   ExportRequestSchema,
   CreateKitRequestSchema,
@@ -329,6 +330,23 @@ export function createApp(options: AppOptions) {
     await next();
   };
 
+  const requireEditor = async (c: Context<Env>, next: () => Promise<void>) => {
+    if (mode === "team" && c.get("authUser")?.role === "viewer") {
+      throw new StudioError(403, "FORBIDDEN", "Viewers have read-only access.");
+    }
+    await next();
+  };
+
+  const requireDeckAccess = async (c: Context<Env>, deckId: string) => {
+    if (mode !== "team") return;
+    const user = c.get("authUser");
+    if (!user) throw new StudioError(401, "AUTH_REQUIRED", "Sign in to continue.");
+    const store = await authStorePromise!;
+    if (!store.canAccessDeck(user, deckId)) {
+      throw new StudioError(403, "FORBIDDEN", "You do not have access to this deck.");
+    }
+  };
+
   app.use("*", async (c, next) => {
     const requestId = crypto.randomBytes(4).toString("hex");
     c.set("requestId", requestId);
@@ -350,7 +368,10 @@ export function createApp(options: AppOptions) {
 
   // Deck files for preview iframes: Host-checked, GET only, no token in solo (cookie-checked in team).
   app.get("/api/decks/:id/files/*", async (c) => {
-    if (mode === "team") await authenticateTeamRequest(c, true);
+    if (mode === "team") {
+      await authenticateTeamRequest(c, true);
+      await requireDeckAccess(c, c.req.param("id"));
+    }
     const prefix = `/api/decks/${c.req.param("id")}/files/`;
     const raw = new URL(c.req.url).pathname.slice(prefix.length);
     let relative: string;
@@ -377,7 +398,10 @@ export function createApp(options: AppOptions) {
   // US-30 (1.1.1): sandboxed slide-1 cover preview for workspace cards, Host-checked and LRU-cached.
   const coverPreviews = new CoverPreviewCache(100);
   app.get("/api/decks/:id/cover-preview", async (c) => {
-    if (mode === "team") await authenticateTeamRequest(c, true);
+    if (mode === "team") {
+      await authenticateTeamRequest(c, true);
+      await requireDeckAccess(c, c.req.param("id"));
+    }
     const { html, hit } = await renderCoverPreview(options.workspace, c.req.param("id"), coverPreviews);
     return c.body(html, 200, {
       "Content-Type": "text/html; charset=utf-8",
@@ -394,7 +418,13 @@ export function createApp(options: AppOptions) {
   // GET only, no token in solo (cookie-checked in team); path-guarded inside the version copy.
   const versionCopies = new VersionCopies(options.workspace, git);
   app.get("/api/decks/:id/versions/:sha/files/*", async (c) => {
-    if (mode === "team") await authenticateTeamRequest(c, true);
+    if (mode === "team") {
+      const auth = await authenticateTeamRequest(c, true);
+      if (auth?.user.role === "viewer") {
+        throw new StudioError(403, "FORBIDDEN", "Viewers have read-only access.");
+      }
+      await requireDeckAccess(c, c.req.param("id"));
+    }
     const { sha } = RestoreParamsSchema.parse({ sha: c.req.param("sha") });
     const prefix = `/api/decks/${c.req.param("id")}/versions/${c.req.param("sha")}/files/`;
     const raw = new URL(c.req.url).pathname.slice(prefix.length);
@@ -422,8 +452,11 @@ export function createApp(options: AppOptions) {
   // US-33 (D52): same-origin player & presenter routes (`/present/:deckId/*`), Host-checked,
   // GET only, no token in solo (cookie-checked in team).
   const handlePresent = async (c: Context<Env>) => {
-    if (mode === "team") await authenticateTeamRequest(c, true);
     const id = c.req.param("deckId") ?? "";
+    if (mode === "team") {
+      await authenticateTeamRequest(c, true);
+      await requireDeckAccess(c, id);
+    }
     const prefix = `/present/${id}`;
     const subPath = new URL(c.req.url).pathname.slice(prefix.length);
     return servePresentAsset(options.workspace, id, subPath, FILE_CSP);
@@ -491,44 +524,59 @@ export function createApp(options: AppOptions) {
     if (c.req.method === "POST" && c.req.path === "/api/sources") return sourceBodies(c, next);
     return smallBodies(c, next);
   });
-  api.get("/workspace", async (c) => c.json(await scanWorkspace(options.workspace, options.library)));
-  api.get("/decks/:id", async (c) => c.json(await deckDetail(options.workspace, c.req.param("id"))));
-  api.patch("/decks/:id", async (c) => {
+  api.get("/workspace", async (c) => {
+    const workspace = await scanWorkspace(options.workspace, options.library);
+    if (mode === "team") {
+      const store = await authStorePromise!;
+      const user = c.get("authUser")!;
+      workspace.decks = workspace.decks.filter((d) => store.canAccessDeck(user, d.id));
+    }
+    return c.json(workspace);
+  });
+  api.get("/decks/:id", async (c) => {
+    await requireDeckAccess(c, c.req.param("id"));
+    return c.json(await deckDetail(options.workspace, c.req.param("id")));
+  });
+  api.patch("/decks/:id", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const patch = PatchDeckRequestSchema.parse(await jsonBody(c));
-    const deck = await findDeck(options.workspace, c.req.param("id"));
+    const deck = await findDeck(options.workspace, c.req.param("id")!);
     return c.json(
       await journal.journaled(
         deck,
         () => "Update deck settings",
-        () => patchDeck(options.workspace, c.req.param("id"), patch),
+        () => patchDeck(options.workspace, c.req.param("id")!, patch),
         actorKey(c),
       ),
     );
   });
   api.post("/decks/:id/preview", async (c) => {
+    await requireDeckAccess(c, c.req.param("id"));
     const { slideId, draft } = PreviewRequestSchema.parse(await jsonBody(c));
     return c.json(await previewSlide(options.workspace, c.req.param("id"), slideId, draft));
   });
-  api.post("/decks/:id/slides", async (c) => {
+  api.post("/decks/:id/slides", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const { baseHash, afterSlideId, draft } = AddSlideRequestSchema.parse(await jsonBody(c));
-    const deck = await findDeck(options.workspace, c.req.param("id"));
+    const deck = await findDeck(options.workspace, c.req.param("id")!);
     const added = await journal.journaled(
       deck,
       (result) => (result ? `Add slide ${result.slide.index + 1}` : "Add slide"),
-      () => addSlide(options.workspace, c.req.param("id"), afterSlideId, baseHash, draft),
+      () => addSlide(options.workspace, c.req.param("id")!, afterSlideId, baseHash, draft),
       actorKey(c),
     );
     return c.json(added, 201);
   });
-  api.delete("/decks/:id/slides/:slideId{.+}", async (c) => {
+  api.delete("/decks/:id/slides/:slideId{.+}", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const { baseHash } = DeleteSlideQuerySchema.parse({ baseHash: c.req.query("baseHash") });
-    const deck = await findDeck(options.workspace, c.req.param("id"));
-    const label = await slideLabel(deck, c.req.param("slideId"), "Delete slide");
+    const deck = await findDeck(options.workspace, c.req.param("id")!);
+    const label = await slideLabel(deck, c.req.param("slideId")!, "Delete slide");
     return c.json(
       await journal.journaled(
         deck,
         () => label,
-        () => deleteSlide(options.workspace, c.req.param("id"), c.req.param("slideId"), baseHash),
+        () => deleteSlide(options.workspace, c.req.param("id")!, c.req.param("slideId")!, baseHash),
         actorKey(c),
       ),
     );
@@ -550,14 +598,16 @@ export function createApp(options: AppOptions) {
     }
   };
   // US-17: undo and redo.
-  api.get("/decks/:id/history", async (c) =>
-    c.json(journal.history(await findDeck(options.workspace, c.req.param("id")), actorKey(c))),
-  );
+  api.get("/decks/:id/history", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
+    return c.json(journal.history(await findDeck(options.workspace, c.req.param("id")!), actorKey(c)));
+  });
   for (const direction of ["undo", "redo"] as const) {
-    api.post(`/decks/:id/${direction}`, async (c) => {
-      const deck = await findDeck(options.workspace, c.req.param("id"));
+    api.post(`/decks/:id/${direction}`, requireEditor, async (c) => {
+      await requireDeckAccess(c, c.req.param("id")!);
+      const deck = await findDeck(options.workspace, c.req.param("id")!);
       const history = await journal[direction](deck, actorKey(c));
-      const { value, loadError } = await afterWrite(() => structureResult(deck, c.req.param("id")));
+      const { value, loadError } = await afterWrite(() => structureResult(deck, c.req.param("id")!));
       return c.json({
         slides: value?.slides ?? [],
         hashes: value?.hashes ?? {},
@@ -568,26 +618,29 @@ export function createApp(options: AppOptions) {
     });
   }
   // US-23: version history (git).
-  api.get("/decks/:id/versions", async (c) => {
+  api.get("/decks/:id/versions", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const { before, limit } = VersionsQuerySchema.parse({
       before: c.req.query("before"),
       limit: c.req.query("limit"),
     });
-    const deck = await findDeck(options.workspace, c.req.param("id"));
+    const deck = await findDeck(options.workspace, c.req.param("id")!);
     return c.json(await withGit(() => versions.list(deck, before, limit)));
   });
-  api.post("/decks/:id/versions", async (c) => {
+  api.post("/decks/:id/versions", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const { note } = SaveVersionRequestSchema.parse(await jsonBody(c));
-    const deck = await findDeck(options.workspace, c.req.param("id"));
+    const deck = await findDeck(options.workspace, c.req.param("id")!);
     const authUser = mode === "team" ? c.get("authUser") : undefined;
     const authorOverride = authUser ? { name: authUser.displayName, email: authUser.email } : undefined;
     return c.json(await withGit(() => versions.save(deck, note, authorOverride)), 201);
   });
-  api.post("/git/init", async (c) => {
+  api.post("/git/init", requireEditor, async (c) => {
     const parsed = GitInitRequestSchema.parse(await jsonBody(c));
     if (parsed.at === "library") {
       return c.json({ kitHistory: await withGit(() => kitVersions.initLibrary()) }, 201);
     }
+    await requireDeckAccess(c, parsed.deckId);
     const deck = await findDeck(options.workspace, parsed.deckId);
     return c.json({ history: await withGit(() => versions.init(deck, parsed.at)) }, 201);
   });
@@ -609,32 +662,36 @@ export function createApp(options: AppOptions) {
       skipped,
     };
   };
-  api.post("/decks/:id/versions/:sha/restore", async (c) => {
+  api.post("/decks/:id/versions/:sha/restore", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const { sha } = RestoreParamsSchema.parse({ sha: c.req.param("sha") });
     const { expectHead } = RestoreRequestSchema.parse(await jsonBody(c));
     return c.json(
-      await restored(c, c.req.param("id"), (deck) => restorer.restore(deck, sha, expectHead, actorKey(c))),
+      await restored(c, c.req.param("id")!, (deck) => restorer.restore(deck, sha, expectHead, actorKey(c))),
     );
   });
-  api.post("/decks/:id/discard", async (c) => {
+  api.post("/decks/:id/discard", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const { expectHead } = RestoreRequestSchema.parse(await jsonBody(c));
     return c.json(
-      await restored(c, c.req.param("id"), (deck) => restorer.discard(deck, expectHead, actorKey(c))),
+      await restored(c, c.req.param("id")!, (deck) => restorer.discard(deck, expectHead, actorKey(c))),
     );
   });
   // US-27: a version's slides with their status, a slide's preview, and restoring one slide
   // (one journal step, no commit, no DECK_DIRTY check).
   const versionSlides = new VersionSlides({ versions, journal, copies: versionCopies });
-  api.get("/decks/:id/versions/:sha", async (c) => {
+  api.get("/decks/:id/versions/:sha", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const { sha } = RestoreParamsSchema.parse({ sha: c.req.param("sha") });
-    const deck = await findDeck(options.workspace, c.req.param("id"));
+    const deck = await findDeck(options.workspace, c.req.param("id")!);
     return c.json(await withGit(() => versionSlides.view(deck, sha)));
   });
-  api.get("/decks/:id/versions/:sha/slides/:slideId{.+}/preview", async (c) => {
+  api.get("/decks/:id/versions/:sha/slides/:slideId{.+}/preview", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const { sha } = RestoreParamsSchema.parse({ sha: c.req.param("sha") });
-    const deck = await findDeck(options.workspace, c.req.param("id"));
+    const deck = await findDeck(options.workspace, c.req.param("id")!);
     const html = await withGit(() =>
-      versionSlides.preview(deck, c.req.param("id"), sha, c.req.param("slideId")),
+      versionSlides.preview(deck, c.req.param("id")!, sha, c.req.param("slideId")!),
     );
     return c.body(html, 200, {
       "Content-Type": "text/html; charset=utf-8",
@@ -642,12 +699,15 @@ export function createApp(options: AppOptions) {
       "Cache-Control": "no-store",
     });
   });
-  api.post("/decks/:id/versions/:sha/slides/:slideId{.+}/restore", async (c) => {
+  api.post("/decks/:id/versions/:sha/slides/:slideId{.+}/restore", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const { sha } = RestoreParamsSchema.parse({ sha: c.req.param("sha") });
-    const deck = await findDeck(options.workspace, c.req.param("id"));
-    const result = await withGit(() => versionSlides.restore(deck, sha, c.req.param("slideId"), actorKey(c)));
+    const deck = await findDeck(options.workspace, c.req.param("id")!);
+    const result = await withGit(() =>
+      versionSlides.restore(deck, sha, c.req.param("slideId")!, actorKey(c)),
+    );
     const { value: detail, loadError } = await afterWrite(() =>
-      deckDetail(options.workspace, c.req.param("id")),
+      deckDetail(options.workspace, c.req.param("id")!),
     );
     return c.json({
       deck: detail,
@@ -658,6 +718,7 @@ export function createApp(options: AppOptions) {
   });
   // US-28: live saved-slide HTML preview (for Compare's "now" side) and two-version comparison.
   api.get("/decks/:id/slides/:slideId{.+}/preview", async (c) => {
+    await requireDeckAccess(c, c.req.param("id"));
     const { html } = await previewSlide(options.workspace, c.req.param("id"), c.req.param("slideId"), null);
     return c.body(html, 200, {
       "Content-Type": "text/html; charset=utf-8",
@@ -665,18 +726,19 @@ export function createApp(options: AppOptions) {
       "Cache-Control": "no-store",
     });
   });
-  api.get("/decks/:id/compare", async (c) => {
+  api.get("/decks/:id/compare", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const { from, to } = CompareQuerySchema.parse(c.req.query());
-    const deck = await findDeck(options.workspace, c.req.param("id"));
+    const deck = await findDeck(options.workspace, c.req.param("id")!);
     return c.json(
       await withGit(() =>
-        compareDeckVersions(deck, c.req.param("id"), from, to, { versions, copies: versionCopies }),
+        compareDeckVersions(deck, c.req.param("id")!, from, to, { versions, copies: versionCopies }),
       ),
     );
   });
   // US-16: deck images.
   // US-18: start a deck from an uploaded file.
-  api.post("/sources", async (c) => {
+  api.post("/sources", requireEditor, async (c) => {
     const form = await c.req.formData().catch(() => {
       throw new StudioError(422, "VALIDATION_FAILED", "Send the file as a multipart field named file.");
     });
@@ -690,61 +752,69 @@ export function createApp(options: AppOptions) {
     const source = await sources.save(options.workspace, file.name, Buffer.from(await file.arrayBuffer()));
     return c.json({ source }, 201);
   });
-  api.post("/decks/import", async (c) => {
+  api.post("/decks/import", requireEditor, async (c) => {
     const request = ImportDeckRequestSchema.parse(await jsonBody(c));
     return c.json(await importSource(options.workspace, sources, generations, request, log), 201);
   });
-  api.get("/decks/:id/assets", async (c) => c.json(await deckAssets(options.workspace, c.req.param("id"))));
-  api.post("/decks/:id/assets", async (c) => {
+  api.get("/decks/:id/assets", async (c) => {
+    await requireDeckAccess(c, c.req.param("id"));
+    return c.json(await deckAssets(options.workspace, c.req.param("id")));
+  });
+  api.post("/decks/:id/assets", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const body = await c.req.parseBody().catch(() => {
       throw new StudioError(422, "VALIDATION_FAILED", "Send the image as multipart/form-data.");
     });
-    const deck = await findDeck(options.workspace, c.req.param("id"));
+    const deck = await findDeck(options.workspace, c.req.param("id")!);
     const uploaded = await journal.journaled(
       deck,
       (result) => `Upload ${result?.asset.path.replace(/^assets\//, "") ?? "image"}`,
-      () => uploadAsset(options.workspace, c.req.param("id"), body.file),
+      () => uploadAsset(options.workspace, c.req.param("id")!, body.file),
       actorKey(c),
     );
     return c.json(uploaded, 201);
   });
-  api.delete("/decks/:id/assets/:path{.+}", async (c) => {
+  api.delete("/decks/:id/assets/:path{.+}", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const { force } = DeleteAssetQuerySchema.parse({ force: c.req.query("force") });
-    const deck = await findDeck(options.workspace, c.req.param("id"));
+    const deck = await findDeck(options.workspace, c.req.param("id")!);
     await journal.journaled(
       deck,
       () => `Delete image ${c.req.param("path")}`,
-      () => deleteAsset(options.workspace, c.req.param("id"), `assets/${c.req.param("path")}`, force === "1"),
+      () =>
+        deleteAsset(options.workspace, c.req.param("id")!, `assets/${c.req.param("path")}`, force === "1"),
       actorKey(c),
     );
     return c.body(null, 204);
   });
-  api.put("/decks/:id/order", async (c) => {
+  api.put("/decks/:id/order", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const { baseHash, slideIds } = OrderRequestSchema.parse(await jsonBody(c));
-    const deck = await findDeck(options.workspace, c.req.param("id"));
+    const deck = await findDeck(options.workspace, c.req.param("id")!);
     return c.json(
       await journal.journaled(
         deck,
         () => "Reorder slides",
-        () => orderSlides(options.workspace, c.req.param("id"), slideIds, baseHash),
+        () => orderSlides(options.workspace, c.req.param("id")!, slideIds, baseHash),
         actorKey(c),
       ),
     );
   });
   // Folder slide IDs contain slashes ("slides/01.slide.md"); the client percent-encodes them.
-  api.put("/decks/:id/slides/:slideId{.+}", async (c) => {
+  api.put("/decks/:id/slides/:slideId{.+}", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
     const { baseHash, draft } = SaveSlideRequestSchema.parse(await jsonBody(c));
-    const deck = await findDeck(options.workspace, c.req.param("id"));
+    const deck = await findDeck(options.workspace, c.req.param("id")!);
     return c.json(
       await journal.journaled(
         deck,
         (result) => (result ? `Edit slide ${result.slide.index + 1}` : "Edit slide"),
-        () => saveSlide(options.workspace, c.req.param("id"), c.req.param("slideId"), baseHash, draft),
+        () => saveSlide(options.workspace, c.req.param("id")!, c.req.param("slideId")!, baseHash, draft),
         actorKey(c),
       ),
     );
   });
-  api.post("/decks", async (c) => {
+  api.post("/decks", requireEditor, async (c) => {
     const created = await createWorkspaceDeck(
       options.workspace,
       CreateDeckRequestSchema.parse(await jsonBody(c)),
@@ -752,68 +822,69 @@ export function createApp(options: AppOptions) {
     return c.json(await deckDetail(options.workspace, created.id), 201);
   });
   // US-20: duplicate a deck beside itself.
-  api.post("/decks/:id/duplicate", async (c) =>
-    c.json(
+  api.post("/decks/:id/duplicate", requireEditor, async (c) => {
+    await requireDeckAccess(c, c.req.param("id")!);
+    return c.json(
       await duplicateWorkspaceDeck(
         options.workspace,
         c.req.param("id")!,
         DuplicateDeckRequestSchema.parse(await jsonBody(c)),
       ),
       201,
-    ),
-  );
+    );
+  });
   // US-29: library kit version history & restore undo/redo.
   const actorAuthor = (c: Context<Env>) => {
     const user = mode === "team" ? c.get("authUser") : undefined;
     return user ? { name: user.displayName, email: user.email } : undefined;
   };
-  api.get("/kits/library/:kind/:name/versions", async (c) => {
-    const kind = parseKind(c.req.param("kind"));
+  api.get("/kits/library/:kind/:name/versions", requireEditor, async (c) => {
+    const kind = parseKind(c.req.param("kind")!);
     const { before, limit } = VersionsQuerySchema.parse({
       before: c.req.query("before"),
       limit: c.req.query("limit"),
     });
-    return c.json(await withGit(() => kitVersions.list(kind, c.req.param("name"), before, limit)));
+    return c.json(await withGit(() => kitVersions.list(kind, c.req.param("name")!, before, limit)));
   });
-  api.post("/kits/library/:kind/:name/versions", async (c) => {
-    const kind = parseKind(c.req.param("kind"));
+  api.post("/kits/library/:kind/:name/versions", requireEditor, async (c) => {
+    const kind = parseKind(c.req.param("kind")!);
     const { note } = SaveVersionRequestSchema.parse(await jsonBody(c));
     return c.json(
-      await withGit(() => kitVersions.save(kind, c.req.param("name"), note, actorAuthor(c))),
+      await withGit(() => kitVersions.save(kind, c.req.param("name")!, note, actorAuthor(c))),
       201,
     );
   });
-  api.get("/kits/library/:kind/:name/versions/:sha", async (c) => {
-    const kind = parseKind(c.req.param("kind"));
+  api.get("/kits/library/:kind/:name/versions/:sha", requireEditor, async (c) => {
+    const kind = parseKind(c.req.param("kind")!);
     const { sha } = RestoreParamsSchema.parse({ sha: c.req.param("sha") });
-    return c.json(await withGit(() => kitVersions.view(kind, c.req.param("name"), sha)));
+    return c.json(await withGit(() => kitVersions.view(kind, c.req.param("name")!, sha)));
   });
-  api.post("/kits/library/:kind/:name/versions/:sha/restore", async (c) => {
-    const kind = parseKind(c.req.param("kind"));
+  api.post("/kits/library/:kind/:name/versions/:sha/restore", requireEditor, async (c) => {
+    const kind = parseKind(c.req.param("kind")!);
     const { sha } = RestoreParamsSchema.parse({ sha: c.req.param("sha") });
     const { expectHead, forceDiscard } = RestoreKitRequestSchema.parse(await jsonBody(c));
     return c.json(
       await withGit(() =>
-        kitVersions.restore(kind, c.req.param("name"), sha, expectHead, forceDiscard, actorKey(c)),
+        kitVersions.restore(kind, c.req.param("name")!, sha, expectHead, forceDiscard, actorKey(c)),
       ),
     );
   });
-  api.get("/kits/library/:kind/:name/history", async (c) => {
-    const kind = parseKind(c.req.param("kind"));
-    return c.json(await kitVersions.undoHistory(kind, c.req.param("name"), actorKey(c)));
+  api.get("/kits/library/:kind/:name/history", requireEditor, async (c) => {
+    const kind = parseKind(c.req.param("kind")!);
+    return c.json(await kitVersions.undoHistory(kind, c.req.param("name")!, actorKey(c)));
   });
-  api.post("/kits/library/:kind/:name/undo", async (c) => {
-    const kind = parseKind(c.req.param("kind"));
-    return c.json(await kitVersions.undoOrRedo(kind, c.req.param("name"), "undo", actorKey(c)));
+  api.post("/kits/library/:kind/:name/undo", requireEditor, async (c) => {
+    const kind = parseKind(c.req.param("kind")!);
+    return c.json(await kitVersions.undoOrRedo(kind, c.req.param("name")!, "undo", actorKey(c)));
   });
-  api.post("/kits/library/:kind/:name/redo", async (c) => {
-    const kind = parseKind(c.req.param("kind"));
-    return c.json(await kitVersions.undoOrRedo(kind, c.req.param("name"), "redo", actorKey(c)));
+  api.post("/kits/library/:kind/:name/redo", requireEditor, async (c) => {
+    const kind = parseKind(c.req.param("kind")!);
+    return c.json(await kitVersions.undoOrRedo(kind, c.req.param("name")!, "redo", actorKey(c)));
   });
 
   // US-7: kits.
-  api.post("/kits/:kind/preview", async (c) => {
-    const kind = parseKind(c.req.param("kind"));
+  api.post("/kits/:kind/preview", requireEditor, async (c) => {
+    const kind = parseKind(c.req.param("kind")!);
     return c.json(
       await previewKit(options.workspace, kind, KitPreviewRequestSchema.parse(await jsonBody(c))),
     );
@@ -824,6 +895,7 @@ export function createApp(options: AppOptions) {
       scope: c.req.query("scope"),
       deckId: c.req.query("deckId"),
     });
+    if (deckId) await requireDeckAccess(c, deckId);
     return c.json(await getKit(options.workspace, kind, c.req.param("name"), scope, deckId));
   });
   // US-22: team authentication and user management.
@@ -907,9 +979,23 @@ export function createApp(options: AppOptions) {
     const body = UpdateTeamUserRequestSchema.parse(await jsonBody(c));
     return c.json({ user: await store.updateUser(c.req.param("userId")!, body) });
   });
+  // US-36: per-deck access control lists.
+  api.get("/auth/decks/access", requireAdmin, async (c) => {
+    if (mode !== "team") throw new StudioError(404, "NOT_FOUND", "Team mode is not enabled.");
+    const store = await authStorePromise!;
+    return c.json({ deckAccess: store.listDeckAccess() });
+  });
+  api.put("/auth/decks/:id/access", requireAdmin, async (c) => {
+    if (mode !== "team") throw new StudioError(404, "NOT_FOUND", "Team mode is not enabled.");
+    const deckId = c.req.param("id")!;
+    await findDeck(options.workspace, deckId);
+    const rule = DeckAccessRuleSchema.parse(await jsonBody(c));
+    const store = await authStorePromise!;
+    return c.json({ deckId, rule: await store.setDeckAccess(deckId, rule) });
+  });
 
   // US-11: settings and the local LLM.
-  api.get("/settings", async (c) => {
+  api.get("/settings", requireEditor, async (c) => {
     const current = (await settingsStore).current();
     if (mode === "team" && c.get("authUser")?.role === "member") {
       return c.json(redactSettingsForMember(current));
@@ -958,10 +1044,11 @@ export function createApp(options: AppOptions) {
     ),
   );
   // US-25: session token totals per paid provider (reset on restart).
-  api.get("/usage", (c) => c.json(usageMeter.view()));
+  api.get("/usage", requireEditor, (c) => c.json(usageMeter.view()));
   // US-12: AI rewrite and proposals.
-  api.post("/ai/rewrite", async (c) => {
+  api.post("/ai/rewrite", requireEditor, async (c) => {
     const request = RewriteRequestSchema.parse(await jsonBody(c));
+    await requireDeckAccess(c, request.deckId);
     const { llm, provider, task, providerInfo: info, failure, usage } = await configuredLlm("rewrite");
     const prepared = await prepareRewrite(options.workspace, request);
     return sseTask(
@@ -971,7 +1058,7 @@ export function createApp(options: AppOptions) {
     );
   });
   // US-13: generate a deck. Checks that can answer with plain JSON run before the stream opens.
-  api.post("/ai/generate-deck", async (c) => {
+  api.post("/ai/generate-deck", requireEditor, async (c) => {
     const request = GenerateDeckRequestSchema.parse(await jsonBody(c));
     const { llm, provider, task, providerInfo: info, failure, usage } = await configuredLlm("generate");
     const prepared = await prepareGenerate(options.workspace, request, sources);
@@ -988,12 +1075,12 @@ export function createApp(options: AppOptions) {
       { log, baseUrl: llm.baseUrl, model: llm.model, task, scrub, provider: info, failure, usage },
     );
   });
-  api.post("/ai/generate-deck/:runId/save-as", async (c) => {
+  api.post("/ai/generate-deck/:runId/save-as", requireEditor, async (c) => {
     const { name } = SaveAsRequestSchema.parse(await jsonBody(c));
-    return c.json(await generations.saveAs(options.workspace, c.req.param("runId"), name), 201);
+    return c.json(await generations.saveAs(options.workspace, c.req.param("runId")!, name), 201);
   });
   // US-14: draft a kit piece. Name checks answer with plain JSON before the stream opens.
-  api.post("/ai/draft-kit", async (c) => {
+  api.post("/ai/draft-kit", requireEditor, async (c) => {
     const request = DraftKitRequestSchema.parse(await jsonBody(c));
     const { llm, provider, task, providerInfo: info, failure, usage } = await configuredLlm("draft");
     const prepared = await prepareDraftKit(options.workspace, options.library, request);
@@ -1004,8 +1091,9 @@ export function createApp(options: AppOptions) {
     );
   });
   // US-15: chat about a deck. One stream per deck; the session lives in memory only.
-  api.post("/ai/chat", async (c) => {
+  api.post("/ai/chat", requireEditor, async (c) => {
     const request = ChatRequestSchema.parse(await jsonBody(c));
+    await requireDeckAccess(c, request.deckId);
     const { llm, provider, task, providerInfo: info, failure, usage } = await configuredLlm("chat");
     await findDeck(options.workspace, request.deckId);
     const session = chats.open(request.deckId, request.sessionId);
@@ -1028,73 +1116,77 @@ export function createApp(options: AppOptions) {
       { log, baseUrl: llm.baseUrl, model: llm.model, task, scrub, provider: info, failure, usage },
     );
   });
-  api.post("/proposals/:id/apply", async (c) => {
+  api.post("/proposals/:id/apply", requireEditor, async (c) => {
     const { opIds } = ApplyProposalRequestSchema.parse(await jsonBody(c));
-    const stored = proposals.get(c.req.param("id"));
-    const apply = () => applyProposal(options.workspace, proposals, c.req.param("id"), opIds);
+    const stored = proposals.get(c.req.param("id")!);
+    if (stored.deckId) await requireDeckAccess(c, stored.deckId);
+    const apply = () => applyProposal(options.workspace, proposals, c.req.param("id")!, opIds);
     // Kit-only proposals (no deck) change the library, which has no undo (US-17 scope).
     if (!stored.deckId) return c.json(await apply());
     const deck = await findDeck(options.workspace, stored.deckId);
     return c.json(await journal.journaled(deck, () => `AI: ${stored.summary}`, apply, actorKey(c)));
   });
-  api.delete("/proposals/:id", (c) => {
-    proposals.delete(c.req.param("id"));
+  api.delete("/proposals/:id", requireEditor, (c) => {
+    proposals.delete(c.req.param("id")!);
     return c.body(null, 204);
   });
   // US-10: copy and rename media kits.
-  api.post("/kits/group/:name/copy", async (c) =>
+  api.post("/kits/group/:name/copy", requireEditor, async (c) =>
     c.json(
       await copyGroup(
         options.workspace,
-        c.req.param("name"),
+        c.req.param("name")!,
         CopyGroupRequestSchema.parse(await jsonBody(c)),
       ),
       201,
     ),
   );
   // US-20: copy any library or built-in kit piece.
-  api.post("/kits/:kind/:name/copy", async (c) =>
+  api.post("/kits/:kind/:name/copy", requireEditor, async (c) =>
     c.json(
       await copyKit(
         options.workspace,
-        parseKind(c.req.param("kind")),
-        c.req.param("name"),
+        parseKind(c.req.param("kind")!),
+        c.req.param("name")!,
         CopyKitRequestSchema.parse(await jsonBody(c)),
       ),
       201,
     ),
   );
-  api.post("/kits/group/:name/rename", async (c) =>
+  api.post("/kits/group/:name/rename", requireEditor, async (c) =>
     c.json(
       await renameGroup(
         options.workspace,
-        c.req.param("name"),
+        c.req.param("name")!,
         RenameGroupRequestSchema.parse(await jsonBody(c)),
       ),
     ),
   );
-  api.post("/kits/:kind", async (c) => {
-    const kind = parseKind(c.req.param("kind"));
+  api.post("/kits/:kind", requireEditor, async (c) => {
+    const kind = parseKind(c.req.param("kind")!);
     return c.json(
       await createKit(options.workspace, kind, CreateKitRequestSchema.parse(await jsonBody(c))),
       201,
     );
   });
-  api.put("/kits/:kind/:name", async (c) => {
-    const kind = parseKind(c.req.param("kind"));
+  api.put("/kits/:kind/:name", requireEditor, async (c) => {
+    const kind = parseKind(c.req.param("kind")!);
     const request = UpdateKitRequestSchema.parse(await jsonBody(c));
-    return c.json(await updateKit(options.workspace, kind, c.req.param("name"), request));
+    return c.json(await updateKit(options.workspace, kind, c.req.param("name")!, request));
   });
   // US-6, US-33: present and export.
   api.post("/decks/:id/present", async (c) => {
+    await requireDeckAccess(c, c.req.param("id"));
     const { slideIndex = 0 } = PresentRequestSchema.parse(await jsonBody(c));
     const deck = await findDeck(options.workspace, c.req.param("id"));
     return c.json(await players.open(c.req.param("id"), deck, slideIndex, { sameOrigin: mode === "team" }));
   });
-  api.get("/decks/:id/exports", async (c) =>
-    c.json(await exportsInfo(options.workspace, c.req.param("id"), jobs)),
-  );
+  api.get("/decks/:id/exports", async (c) => {
+    await requireDeckAccess(c, c.req.param("id"));
+    return c.json(await exportsInfo(options.workspace, c.req.param("id"), jobs));
+  });
   api.post("/decks/:id/exports", async (c) => {
+    await requireDeckAccess(c, c.req.param("id"));
     const request = ExportRequestSchema.parse(await jsonBody(c));
     const job = await startExport(options.workspace, c.req.param("id"), request, jobs, services);
     return c.json({ jobId: job.id }, 202);
