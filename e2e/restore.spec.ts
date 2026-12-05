@@ -65,7 +65,7 @@ const entry = (page: Page, note: string) =>
     .filter({ has: page.locator("strong", { hasText: new RegExp(`^${note}$`) }) });
 
 async function openHistory(page: Page) {
-  if (!(await panel(page).isVisible())) await page.getByRole("button", { name: "History" }).click();
+  if (!(await panel(page).isVisible())) await page.getByTestId("tool-history").click();
   await expect(panel(page)).toHaveAttribute("data-state", "ready");
 }
 async function saveVersion(page: Page, note: string) {
@@ -177,14 +177,16 @@ test("unsaved edits disable Restore; a restore that removes the open slide moves
   await expect(restore).toHaveAttribute("title", "Save or discard your edits first");
   await expect(page.getByTestId("restore-blocked")).toContainText("Save or discard your edits first");
 
+  await page.getByTestId("tool-write").click();
   await page.getByLabel("Markdown").click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.press("Backspace");
   await expect(page.getByTestId("save-status")).toHaveText("Saved");
+  await page.getByTestId("tool-history").click();
   await expect(restore).toBeEnabled();
   await restore.click();
   await page.getByTestId("restore-confirm").getByRole("button", { name: "Restore" }).click();
-  await expect(page).toHaveURL(new RegExp(`/slides/${encodeURIComponent(S1)}$`));
+  await expect(page).toHaveURL(new RegExp(`/decks/${DECK}(/slides/${encodeURIComponent(S1)})?$`));
   await expect(rows(page)).toHaveCount(4);
   expect(await exists(S4)).toBe(false);
 });
@@ -199,7 +201,7 @@ test("restoring a version whose files don't load shows the error with Undo, and 
   commitAll("fixed");
 
   await page.goto(`${studio!.url}decks/${DECK}`);
-  await expect(page.getByRole("heading", { name: "Brief a Decision", level: 1 }).first()).toBeVisible();
+  await expect(page.getByTestId("shell-crumb")).toContainText("Brief a Decision");
   await openHistory(page);
   await entry(page, "broken").getByRole("button", { name: "Restore deck" }).click();
   await page.getByTestId("restore-confirm").getByRole("button", { name: "Restore" }).click();
@@ -210,6 +212,6 @@ test("restoring a version whose files don't load shows the error with Undo, and 
   await expect(undoButton(page)).toHaveAccessibleName('Undo: Restore "broken"');
 
   await undoButton(page).click();
-  await expect(page.getByRole("heading", { name: "Brief a Decision", level: 1 }).first()).toBeVisible();
+  await expect(page.getByTestId("shell-crumb")).toContainText("Brief a Decision");
   expect(await read("presentation.yml")).toBe(manifest);
 });

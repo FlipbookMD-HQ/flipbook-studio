@@ -183,6 +183,18 @@ export const DeckDetailSchema = z.object({
 });
 export type DeckDetail = z.infer<typeof DeckDetailSchema>;
 
+const Hash = z.string().regex(/^[0-9a-f]{64}$/, "Use the sha256 from the last read.");
+
+// PATCH /api/decks/:id (US-31 M1.2: deck title, theme, group, style settings).
+export const PatchDeckRequestSchema = z.object({
+  baseHash: Hash,
+  title: z.string().trim().min(1, "Use 1-120 characters.").max(120, "Use 1-120 characters.").optional(),
+  theme: z.string().trim().min(1, "Choose a theme.").optional(),
+  group: z.string().trim().min(1).nullable().optional(),
+  style: z.string().trim().min(1).nullable().optional(),
+});
+export type PatchDeckRequest = z.infer<typeof PatchDeckRequestSchema>;
+
 export const DECK_NAME = /^[a-z0-9-]{1,60}$/;
 
 // POST /api/decks (US-2). Core's createDeck validates again; this gives the API its 422 field errors.
@@ -206,8 +218,6 @@ export const DuplicateDeckResponseSchema = z.object({
   skipped: z.array(z.string()),
 });
 export type DuplicateDeckResponse = z.infer<typeof DuplicateDeckResponseSchema>;
-
-const Hash = z.string().regex(/^[0-9a-f]{64}$/, "Use the sha256 from the last read.");
 
 // POST /api/decks/:id/preview (US-3). Violations stay empty until US-5.
 export const PreviewRequestSchema = z.object({

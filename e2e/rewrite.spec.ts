@@ -58,6 +58,7 @@ const single = () => path.join(workspace, "system-design.slide.md");
 const read = (file: string) => fs.readFile(file, "utf8");
 async function rewrite(page: Page, deck: string, slide: string, kind = "Shorten") {
   await page.goto(`${studio.url}decks/${id(deck)}/slides/${encodeURIComponent(slide)}`);
+  await page.getByTestId("tool-ai").click();
   await page.getByTestId("ai-action").getByRole("button", { name: "AI", exact: true }).click();
   await page.getByRole("menuitem", { name: kind }).click();
 }
@@ -85,6 +86,7 @@ test("shorten → diff → accept changes only the body; reject leaves the file 
     before.slice(before.indexOf("# Start with requirements")),
   );
   // The editor reloads the saved slide.
+  await page.getByTestId("tool-write").click();
   await expect(page.getByLabel("Markdown", { exact: true })).toContainText("Design services that scale.");
   await expect(page.getByTestId("save-status")).toHaveText("Saved");
 });
@@ -116,6 +118,7 @@ test("a model that hangs shows the timeout and leaves the slide unchanged", asyn
   await expect(page.getByTestId("ai-error").getByRole("button", { name: "Retry" })).toBeVisible();
   expect(await read(single())).toBe(before);
   // Manual editing still works.
+  await page.getByTestId("toggle-notes").click();
   await expect(page.getByLabel("Speaker notes")).toBeEditable();
 });
 

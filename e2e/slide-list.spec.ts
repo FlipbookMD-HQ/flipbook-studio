@@ -127,11 +127,12 @@ test.describe("single-file deck", () => {
     // Drag "Three" to the top with the mouse.
     const handle = page.getByRole("button", { name: "Move slide 4. Three" });
     const target = page.getByRole("button", { name: "Move slide 1. One" });
+    await handle.scrollIntoViewIfNeeded();
     const from = (await handle.boundingBox())!;
     const to = (await target.boundingBox())!;
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
-    await page.mouse.move(to.x + to.width / 2, to.y + 2, { steps: 12 });
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
     await page.mouse.up();
     // dnd-kit swallows clicks for 50 ms after a pointer drag; don't let the next click land in it.
     await page.waitForTimeout(250);
