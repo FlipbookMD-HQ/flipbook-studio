@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { Link, NavLink, useBlocker, useLocation } from "react-router-dom";
 import type { ApiError } from "../../shared/api";
+import { useAuth } from "../auth";
 
 export interface NavItem {
   to: string;
@@ -27,6 +28,7 @@ export function shouldBlockNavigation(
   currentPathname: string,
   nextPathname: string,
 ): boolean {
+  if (nextPathname === "/login" || nextPathname === "/setup") return false;
   return dirty && currentPathname !== nextPathname;
 }
 
@@ -158,8 +160,21 @@ export function Shell({
   dirty?: boolean;
 }) {
   const { pathname } = useLocation();
+  const auth = useAuth();
   const topNav = NAV_ITEMS.filter((item) => item.icon !== "settings");
   const settingsNav = NAV_ITEMS.find((item) => item.icon === "settings")!;
+  const teamUser = auth?.session?.mode === "team" ? auth.session.user : null;
+  const resolvedAccount =
+    account ??
+    (teamUser ? (
+      <div className="account-chip" data-testid="team-account-chip">
+        <span className="account-name">{teamUser.displayName}</span>
+        <span className="tag">{teamUser.role === "admin" ? "Admin" : "Member"}</span>
+        <button type="button" className="link" onClick={() => void auth?.signOut()}>
+          Sign out
+        </button>
+      </div>
+    ) : null);
 
   return (
     <div className="shell canva-shell">
@@ -198,7 +213,7 @@ export function Shell({
             </div>
           ) : null}
           <div className="topbar-account" data-testid="account-slot">
-            {account}
+            {resolvedAccount}
           </div>
         </div>
       </header>
