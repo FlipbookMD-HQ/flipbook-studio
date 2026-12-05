@@ -5,7 +5,7 @@ import type { GitAuthor, HistoryState, Version } from "../../shared/api.js";
 import { StudioError } from "../errors.js";
 import { SKIP_DIRS, journalRoot } from "../journal.js";
 import type { DeckEntry } from "../workspace.js";
-import { GitError, type GitRunner } from "./git.js";
+import { GitError, resolveAuthorConfig, type GitRunner } from "./git.js";
 
 // US-23: a deck's history in git (tech-spec D37). Studio stores nothing: every answer is read
 // from git, all output is parsed from -z (NUL-separated) form, and Save version commits only
@@ -508,6 +508,7 @@ export class DeckHistoryService {
   async save(
     deck: DeckEntry,
     note: string | undefined,
+    authorOverride?: GitAuthor,
   ): Promise<{ version: Version; history: HistoryState }> {
     const located = await locate(deck, this.git);
     if (located.kind === "no-git") throw new StudioError(503, "GIT_NOT_INSTALLED", located.reason);
@@ -535,7 +536,7 @@ export class DeckHistoryService {
         );
         if (!parseStatus(status.stdout, "").length)
           throw new StudioError(409, "NO_CHANGES", "No changes since the last version.");
-        const config = await this.authorConfig(repoRoot);
+        const config = await resolveAuthorConfig(this.git, repoRoot, this.deps.author, authorOverride);
         await this.git.runNow(["add", "-A", "--", ...spec], { ...opts, config });
         await this.git.runNow(["commit", "--cleanup=whitespace", "-F", "-", "--", ...spec], {
           ...opts,
@@ -549,27 +550,6 @@ export class DeckHistoryService {
     const history = await this.state(deck);
     // The new commit is HEAD and touches the deck, so it is the deck's head version.
     return { version: history.head!, history };
-  }
-
-  /** `-c user.name/-c user.email` from Studio settings when git config has no author; else none. */
-  private async authorConfig(repoRoot: string): Promise<Record<string, string> | undefined> {
-    const get = async (key: string) => {
-      const result = await this.git.runNow(["config", "--get", key], {
-        cwd: repoRoot,
-        read: true,
-        okCodes: [0, 1],
-      });
-      return result.code === 0 ? result.stdout.toString("utf8").trim() : "";
-    };
-    if ((await get("user.name")) && (await get("user.email"))) return undefined;
-    const author = await this.deps.author();
-    if (!author)
-      throw new StudioError(
-        409,
-        "GIT_AUTHOR_MISSING",
-        "Git doesn't know who you are (no user.name or user.email). Enter the name and email to save versions with.",
-      );
-    return { "user.name": author.name, "user.email": author.email };
   }
 }
 

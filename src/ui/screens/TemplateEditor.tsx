@@ -15,6 +15,12 @@ import {
 } from "../../shared/templateFields";
 import { ApiRequestError, createKit, getKit, getWorkspace, previewKit, updateKit } from "../api";
 import { GridEditor } from "./GridEditor";
+import {
+  KitHistoryDrawer,
+  KitPreviewBanner,
+  kitVersionsKey,
+  type KitHistoryPreview,
+} from "./KitHistoryDrawer";
 import { KitStageLayout } from "./KitStageLayout";
 import { ErrorNotice, Shell } from "./Shell";
 import { templatePath } from "./TemplatesScreen";
@@ -98,6 +104,7 @@ export function TemplateEditor() {
   const [outcomes, setOutcomes] = useState<Outcome[]>([]);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [saving, setSaving] = useState(false);
+  const [historyPreview, setHistoryPreview] = useState<KitHistoryPreview | null>(null);
   const leaving = useRef(false);
   const location = useLocation();
   const draft = existing ? null : kitDraftOf(location);
@@ -246,6 +253,9 @@ export function TemplateEditor() {
     void queryClient.invalidateQueries({ queryKey: ["workspace"] });
     void queryClient.invalidateQueries({ queryKey: ["kit", "template"] });
     void queryClient.invalidateQueries({ queryKey: ["deck"] });
+    if (existing?.scope === "library") {
+      void queryClient.invalidateQueries({ queryKey: kitVersionsKey("template", existing.name) });
+    }
     const firstOk = settled.findIndex((result) => result.status === "fulfilled");
     if (firstOk === -1) return;
     const doc = (settled[firstOk] as PromiseFulfilledResult<KitDoc>).value;
@@ -287,6 +297,31 @@ export function TemplateEditor() {
             {saving ? "Saving…" : "Save"}
           </button>
         </>
+      }
+      historySlot={
+        <KitHistoryDrawer
+          kind="template"
+          name={existing ? existing.name : null}
+          scope={existing?.scope ?? "library"}
+          creating={!existing}
+          deckId={existing?.deckId}
+          hasUnsavedEdits={dirty}
+          previewing={historyPreview}
+          onPreview={setHistoryPreview}
+          onRestored={(doc) => {
+            const loaded = fieldsOf(doc.parsed);
+            if (loaded) {
+              setFields(loaded);
+              setOriginal(loaded);
+            }
+            setBaseHash(doc.hash);
+            queryClient.setQueryData(
+              ["kit", "template", existing?.scope, existing?.deckId, existing?.name],
+              doc,
+            );
+            void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+          }}
+        />
       }
       notices={
         outcomes.length ? (
@@ -409,13 +444,18 @@ export function TemplateEditor() {
       }
       stageLabel="Template preview"
       stageNotices={
-        previewErrors.length ? (
-          <p className="warning" role="status">
-            {previewErrors.join(" ")}
-          </p>
-        ) : null
+        <>
+          {historyPreview ? (
+            <KitPreviewBanner previewing={historyPreview} onExit={() => setHistoryPreview(null)} />
+          ) : null}
+          {previewErrors.length ? (
+            <p className="warning" role="status">
+              {previewErrors.join(" ")}
+            </p>
+          ) : null}
+        </>
       }
-      previewHtml={html}
+      previewHtml={historyPreview ? historyPreview.html : html}
       previewTitle="Template preview"
       previewTestId="template-preview"
       previewEmpty={<p>Rendering preview…</p>}

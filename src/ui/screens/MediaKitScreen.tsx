@@ -27,6 +27,12 @@ import {
 } from "../api";
 import { BlueprintEditor } from "./BlueprintEditor";
 import { ChromeSection, OverviewSection, TemplatesSection, ThemesSection } from "./KitSections";
+import {
+  KitHistoryDrawer,
+  KitPreviewBanner,
+  kitVersionsKey,
+  type KitHistoryPreview,
+} from "./KitHistoryDrawer";
 import { KitStageLayout } from "./KitStageLayout";
 import { CodeEditor } from "./MarkdownEditor";
 import { kitPath } from "./MediaKitsScreen";
@@ -92,6 +98,7 @@ export function MediaKitScreen() {
   const [saving, setSaving] = useState(false);
   const [dialog, setDialog] = useState<null | "copy" | "rename">(null);
   const [dialogName, setDialogName] = useState("");
+  const [historyPreview, setHistoryPreview] = useState<KitHistoryPreview | null>(null);
   const leaving = useRef(false);
   const renamedFrom = (location.state as { renamedFrom?: { name: string; decks: string[] } } | null)
     ?.renamedFrom;
@@ -237,6 +244,7 @@ export function MediaKitScreen() {
       setSource(doc.source);
       setRawEdited(false);
       void queryClient.invalidateQueries({ queryKey: ["kit", "group"] });
+      if (routeName) void queryClient.invalidateQueries({ queryKey: kitVersionsKey("group", routeName) });
     });
 
   const saveCopy = (toName: string) =>
@@ -328,6 +336,24 @@ export function MediaKitScreen() {
             </>
           )}
         </>
+      }
+      historySlot={
+        <KitHistoryDrawer
+          kind="group"
+          name={creating ? null : (routeName ?? null)}
+          scope={scope}
+          creating={creating}
+          hasUnsavedEdits={dirty}
+          previewing={historyPreview}
+          onPreview={setHistoryPreview}
+          onRestored={(doc) => {
+            setSaved({ source: doc.source, hash: doc.hash });
+            setSource(doc.source);
+            setRawEdited(false);
+            queryClient.setQueryData(["kit", "group", scope, routeName], doc);
+            void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+          }}
+        />
       }
       notices={
         <>
@@ -439,15 +465,20 @@ export function MediaKitScreen() {
       }
       stageLabel="Sample deck"
       stageNotices={
-        previewErrors.length ? (
-          <ul className="inline-problems" data-testid="preview-errors">
-            {previewErrors.map((error) => (
-              <li key={error}>{error}</li>
-            ))}
-          </ul>
-        ) : null
+        <>
+          {historyPreview ? (
+            <KitPreviewBanner previewing={historyPreview} onExit={() => setHistoryPreview(null)} />
+          ) : null}
+          {previewErrors.length ? (
+            <ul className="inline-problems" data-testid="preview-errors">
+              {previewErrors.map((error) => (
+                <li key={error}>{error}</li>
+              ))}
+            </ul>
+          ) : null}
+        </>
       }
-      previewHtml={html || null}
+      previewHtml={historyPreview ? historyPreview.html : html || null}
       previewTitle="Media kit sample deck"
       previewTestId="kit-preview"
       previewEmpty={<p>Rendering the sample deck…</p>}

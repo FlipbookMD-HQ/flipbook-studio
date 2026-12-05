@@ -1,7 +1,15 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { atomicCreate, atomicWrite, hashBytes, removeFile } from "@flipbook-md/core";
-import type { History } from "../shared/api.js";
+import {
+  FileConflictError,
+  KitInvalidError,
+  atomicCreate,
+  atomicWrite,
+  hashBytes,
+  removeFile,
+  writeKit,
+} from "@flipbook-md/core";
+import type { History, KitKind } from "../shared/api.js";
 import { StudioError } from "./errors.js";
 import { TMP_DIR, type DeckEntry } from "./workspace.js";
 
@@ -274,5 +282,126 @@ async function writeChanges(root: string, changes: FileChange[]): Promise<void> 
       await fs.mkdir(path.dirname(target), { recursive: true });
       await atomicCreate(target, file.after, { roots: [root] });
     } else await atomicWrite(target, file.after, { baseHash: hashBytes(file.before), roots: [root] });
+  }
+}
+
+export interface KitStep {
+  label: string;
+  /** Absolute path to the library kit file. */
+  path: string;
+  before: Buffer;
+  after: Buffer;
+}
+
+class KitHistory {
+  undo: KitStep[] = [];
+  redo: KitStep[] = [];
+  queue: Promise<unknown> = Promise.resolve();
+
+  history(): History {
+    return { undo: this.undo.at(-1)?.label ?? null, redo: this.redo.at(-1)?.label ?? null };
+  }
+}
+
+const kitStepSize = (step: KitStep) => step.before.length + step.after.length;
+
+/**
+ * US-29: in-memory undo/redo journal for library kit restores, keyed by `(actorKey, kind, name)`.
+ * Mirrors `DeckJournal` (50 steps / 64 MB per actor+kit, baseHash-guarded).
+ */
+export class KitJournal {
+  private entries = new Map<string, KitHistory>();
+
+  private key(kind: KitKind, name: string, actorKey = "solo") {
+    return `${actorKey}\0${kind}\0${name}`;
+  }
+
+  private entry(kind: KitKind, name: string, actorKey = "solo"): KitHistory {
+    const k = this.key(kind, name, actorKey);
+    let entry = this.entries.get(k);
+    if (!entry) this.entries.set(k, (entry = new KitHistory()));
+    return entry;
+  }
+
+  history(kind: KitKind, name: string, actorKey = "solo"): History {
+    return this.entry(kind, name, actorKey).history();
+  }
+
+  serial<T>(kind: KitKind, name: string, task: () => Promise<T>, actorKey = "solo"): Promise<T> {
+    const entry = this.entry(kind, name, actorKey);
+    const run = entry.queue.then(task, task);
+    entry.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  record(kind: KitKind, name: string, step: KitStep, actorKey = "solo"): void {
+    if (step.before.equals(step.after)) return;
+    const entry = this.entry(kind, name, actorKey);
+    entry.redo = [];
+    if (kitStepSize(step) > MAX_JOURNAL_BYTES) {
+      entry.undo = [];
+      return;
+    }
+    entry.undo.push(step);
+    let total = entry.undo.reduce((sum, item) => sum + kitStepSize(item), 0);
+    while (entry.undo.length > MAX_STEPS || total > MAX_JOURNAL_BYTES) {
+      total -= kitStepSize(entry.undo.shift()!);
+    }
+  }
+
+  undo(kind: KitKind, name: string, actorKey = "solo"): Promise<History> {
+    return this.serial(kind, name, () => this.move(kind, name, "undo", actorKey), actorKey);
+  }
+
+  redo(kind: KitKind, name: string, actorKey = "solo"): Promise<History> {
+    return this.serial(kind, name, () => this.move(kind, name, "redo", actorKey), actorKey);
+  }
+
+  private async move(
+    kind: KitKind,
+    name: string,
+    direction: "undo" | "redo",
+    actorKey: string,
+  ): Promise<History> {
+    const entry = this.entry(kind, name, actorKey);
+    const from = direction === "undo" ? entry.undo : entry.redo;
+    const to = direction === "undo" ? entry.redo : entry.undo;
+    const step = from.at(-1);
+    if (!step) {
+      throw new StudioError(
+        409,
+        direction === "undo" ? "NOTHING_TO_UNDO" : "NOTHING_TO_REDO",
+        `Nothing to ${direction}.`,
+      );
+    }
+    const current = await fs.readFile(step.path).catch(() => null);
+    const expected = direction === "undo" ? step.after : step.before;
+    const currentHash = hashOf(current);
+    if (!current || currentHash !== hashOf(expected)) {
+      throw new StudioError(
+        409,
+        "UNDO_CONFLICT",
+        `${path.basename(step.path)} changed outside Studio, so this can't be ${direction === "undo" ? "undone" : "redone"}.`,
+        { details: { files: [path.basename(step.path)] } },
+      );
+    }
+    const target = direction === "undo" ? step.before : step.after;
+    try {
+      await writeKit({ kind, name, scope: "library" }, { source: target.toString("utf8") }, currentHash);
+    } catch (error) {
+      if (error instanceof FileConflictError) {
+        throw new StudioError(
+          409,
+          "UNDO_CONFLICT",
+          `${path.basename(step.path)} changed outside Studio, so this can't be ${direction === "undo" ? "undone" : "redone"}.`,
+          { details: { files: [path.basename(step.path)] } },
+        );
+      }
+      if (error instanceof KitInvalidError) throw new StudioError(422, "KIT_INVALID", error.message);
+      throw error;
+    }
+    from.pop();
+    to.push(step);
+    return entry.history();
   }
 }

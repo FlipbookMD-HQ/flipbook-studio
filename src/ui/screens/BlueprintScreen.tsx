@@ -17,6 +17,12 @@ import { BlueprintEditor } from "./BlueprintEditor";
 import { blueprintPath } from "./BlueprintsScreen";
 import { DuplicateKitButton } from "./Duplicate";
 import { DraftKitButton, kitDraftOf } from "./DraftKitDialog";
+import {
+  KitHistoryDrawer,
+  KitPreviewBanner,
+  kitVersionsKey,
+  type KitHistoryPreview,
+} from "./KitHistoryDrawer";
 import { KitStageLayout } from "./KitStageLayout";
 import { CodeEditor } from "./MarkdownEditor";
 import { ErrorNotice, Shell } from "./Shell";
@@ -74,6 +80,7 @@ export function BlueprintScreen() {
   const [affected, setAffected] = useState<Violation[] | null>(null);
   const [saveError, setSaveError] = useState<ApiError | null>(null);
   const [saving, setSaving] = useState(false);
+  const [historyPreview, setHistoryPreview] = useState<KitHistoryPreview | null>(null);
   const leaving = useRef(false);
 
   // An AI draft (US-14) opens unsaved; each new draft replaces the editor's content.
@@ -201,6 +208,9 @@ export function BlueprintScreen() {
       setSource(doc.source);
       setRawEdited(false);
       void queryClient.invalidateQueries({ queryKey: ["deck"] });
+      if (scope === "library" && libraryName) {
+        void queryClient.invalidateQueries({ queryKey: kitVersionsKey("blueprint", libraryName) });
+      }
     } catch (error) {
       setSaveError(asApiError(error));
     } finally {
@@ -246,6 +256,25 @@ export function BlueprintScreen() {
             {saving ? "Saving…" : "Save"}
           </button>
         </>
+      }
+      historySlot={
+        <KitHistoryDrawer
+          kind="blueprint"
+          name={creating ? null : (libraryName ?? null)}
+          scope={scope}
+          creating={creating}
+          deckId={routeDeck}
+          hasUnsavedEdits={dirty}
+          previewing={historyPreview}
+          onPreview={setHistoryPreview}
+          onRestored={(doc) => {
+            setSaved({ source: doc.source, hash: doc.hash });
+            setSource(doc.source);
+            setRawEdited(false);
+            queryClient.setQueryData(["kit", "blueprint", scope, routeDeck ?? libraryName], doc);
+            void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+          }}
+        />
       }
       notices={saveError ? <ErrorNotice error={saveError} /> : null}
       inspectorLabel="Blueprint inspector"
@@ -313,85 +342,96 @@ export function BlueprintScreen() {
         </div>
       }
       stageLabel="Blueprint & deck check"
+      stageNotices={
+        historyPreview ? (
+          <KitPreviewBanner previewing={historyPreview} onExit={() => setHistoryPreview(null)} />
+        ) : null
+      }
       stageContent={
-        <div className="bp-stage-board">
-          <section className="bp-stage-flow" aria-label="Page sequence preview">
-            <p className="eyebrow mono">Master blueprint flow</p>
-            <h2>Page sequence</h2>
-            {value ? (
-              <ol className="bp-flow-strip">
-                {value.pages.map((step, index) => {
-                  const label = step.any ? step.any.join(" | ") : (step.type ?? "—");
-                  const repeat = step.repeat
-                    ? typeof step.repeat === "number"
-                      ? `×${step.repeat}`
-                      : `${step.repeat.min ?? 1}–${step.repeat.max ?? "∞"}`
-                    : "×1";
-                  const tpl = step.type ? value.types[step.type]?.template : undefined;
-                  return (
-                    <li
-                      key={`${label}-${index}`}
-                      className={affected && affected.length > 0 ? "bp-flow-card failing" : "bp-flow-card"}
-                    >
-                      <span className="num mono">
-                        Step {index + 1} · {repeat}
-                      </span>
-                      <strong>{label || "unassigned"}</strong>
-                      <small className="muted mono">{tpl ?? "any template"}</small>
-                    </li>
-                  );
-                })}
-              </ol>
-            ) : (
-              <p className="muted">Fix YAML syntax in Raw YAML to preview page flow.</p>
-            )}
-          </section>
-
-          <section className="bp-stage-check deck-check" aria-labelledby="check-title">
-            <p className="eyebrow mono">Deck verification</p>
-            <h2 id="check-title">Check against deck</h2>
-            <select
-              aria-label="Check against deck"
-              value={checkDeck}
-              onChange={(event) => setCheckDeck(event.target.value)}
-              disabled={scope === "deck"}
-            >
-              <option value="">No deck</option>
-              {decks.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.title}
-                </option>
-              ))}
-            </select>
-            <div data-testid="deck-check" aria-live="polite">
-              {errors.length ? (
-                <ul className="inline-problems">
-                  {errors.map((error) => (
-                    <li key={error}>{error}</li>
-                  ))}
-                </ul>
-              ) : affected == null ? (
-                <p className="muted">Pick a deck to see which slides would fail.</p>
-              ) : affected.length === 0 ? (
-                <p className="ok">
-                  <i className="dot" aria-hidden="true" /> Every slide passes.
-                </p>
+        historyPreview ? (
+          <pre className="mono" data-testid="kit-version-source-preview">
+            {historyPreview.source}
+          </pre>
+        ) : (
+          <div className="bp-stage-board">
+            <section className="bp-stage-flow" aria-label="Page sequence preview">
+              <p className="eyebrow mono">Master blueprint flow</p>
+              <h2>Page sequence</h2>
+              {value ? (
+                <ol className="bp-flow-strip">
+                  {value.pages.map((step, index) => {
+                    const label = step.any ? step.any.join(" | ") : (step.type ?? "—");
+                    const repeat = step.repeat
+                      ? typeof step.repeat === "number"
+                        ? `×${step.repeat}`
+                        : `${step.repeat.min ?? 1}–${step.repeat.max ?? "∞"}`
+                      : "×1";
+                    const tpl = step.type ? value.types[step.type]?.template : undefined;
+                    return (
+                      <li
+                        key={`${label}-${index}`}
+                        className={affected && affected.length > 0 ? "bp-flow-card failing" : "bp-flow-card"}
+                      >
+                        <span className="num mono">
+                          Step {index + 1} · {repeat}
+                        </span>
+                        <strong>{label || "unassigned"}</strong>
+                        <small className="muted mono">{tpl ?? "any template"}</small>
+                      </li>
+                    );
+                  })}
+                </ol>
               ) : (
-                <>
-                  <p>
-                    <span className="tag danger">{affected.length} violations</span>{" "}
-                    {new Set(affected.map((item) => item.source)).size} slide(s) would fail:
-                  </p>
-                  <ul className="violations-list">
-                    {affected.map((item) => (
-                      <li key={item.message}>{item.message}</li>
+                <p className="muted">Fix YAML syntax in Raw YAML to preview page flow.</p>
+              )}
+            </section>
+
+            <section className="bp-stage-check deck-check" aria-labelledby="check-title">
+              <p className="eyebrow mono">Deck verification</p>
+              <h2 id="check-title">Check against deck</h2>
+              <select
+                aria-label="Check against deck"
+                value={checkDeck}
+                onChange={(event) => setCheckDeck(event.target.value)}
+                disabled={scope === "deck"}
+              >
+                <option value="">No deck</option>
+                {decks.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title}
+                  </option>
+                ))}
+              </select>
+              <div data-testid="deck-check" aria-live="polite">
+                {errors.length ? (
+                  <ul className="inline-problems">
+                    {errors.map((error) => (
+                      <li key={error}>{error}</li>
                     ))}
                   </ul>
-                </>
-              )}
-            </div>
-          </section>
-        </div>
+                ) : affected == null ? (
+                  <p className="muted">Pick a deck to see which slides would fail.</p>
+                ) : affected.length === 0 ? (
+                  <p className="ok">
+                    <i className="dot" aria-hidden="true" /> Every slide passes.
+                  </p>
+                ) : (
+                  <>
+                    <p>
+                      <span className="tag danger">{affected.length} violations</span>{" "}
+                      {new Set(affected.map((item) => item.source)).size} slide(s) would fail:
+                    </p>
+                    <ul className="violations-list">
+                      {affected.map((item) => (
+                        <li key={item.message}>{item.message}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </div>
+            </section>
+          </div>
+        )
       }
       dialogs={
         blocker.state === "blocked" ? (
