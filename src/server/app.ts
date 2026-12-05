@@ -84,7 +84,7 @@ import {
   renameGroup,
   updateKit,
 } from "./kits.js";
-import { PlayerRegistry } from "./present.js";
+import { PlayerRegistry, servePresentAsset } from "./present.js";
 import {
   addSlide,
   createWorkspaceDeck,
@@ -404,6 +404,24 @@ export function createApp(options: AppOptions) {
   });
   app.on(["POST", "PUT", "PATCH", "DELETE"], "/api/decks/:id/versions/:sha/files/*", () => {
     throw new StudioError(403, "FORBIDDEN_ORIGIN", "Version files are read-only.");
+  });
+
+  // US-33 (D52): same-origin player & presenter routes (`/present/:deckId/*`), Host-checked,
+  // GET only, no token in solo (cookie-checked in team).
+  const handlePresent = async (c: Context<Env>) => {
+    if (mode === "team") await authenticateTeamRequest(c, true);
+    const id = c.req.param("deckId") ?? "";
+    const prefix = `/present/${id}`;
+    const subPath = new URL(c.req.url).pathname.slice(prefix.length);
+    return servePresentAsset(options.workspace, id, subPath, FILE_CSP);
+  };
+  app.get("/present/:deckId", handlePresent);
+  app.get("/present/:deckId/*", handlePresent);
+  app.on(["POST", "PUT", "PATCH", "DELETE"], "/present/:deckId", () => {
+    throw new StudioError(403, "FORBIDDEN_ORIGIN", "Present routes are read-only.");
+  });
+  app.on(["POST", "PUT", "PATCH", "DELETE"], "/present/:deckId/*", () => {
+    throw new StudioError(403, "FORBIDDEN_ORIGIN", "Present routes are read-only.");
   });
 
   const api = new Hono<Env>();
@@ -967,11 +985,11 @@ export function createApp(options: AppOptions) {
     const request = UpdateKitRequestSchema.parse(await jsonBody(c));
     return c.json(await updateKit(options.workspace, kind, c.req.param("name"), request));
   });
-  // US-6: present and export.
+  // US-6, US-33: present and export.
   api.post("/decks/:id/present", async (c) => {
     const { slideIndex = 0 } = PresentRequestSchema.parse(await jsonBody(c));
     const deck = await findDeck(options.workspace, c.req.param("id"));
-    return c.json(await players.open(c.req.param("id"), deck, slideIndex));
+    return c.json(await players.open(c.req.param("id"), deck, slideIndex, { sameOrigin: mode === "team" }));
   });
   api.get("/decks/:id/exports", async (c) =>
     c.json(await exportsInfo(options.workspace, c.req.param("id"), jobs)),
