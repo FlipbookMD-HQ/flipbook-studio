@@ -37,12 +37,16 @@ test("breaking a rule shows the CLI message on the slide, in the list and in the
   page,
 }) => {
   await page.goto(`${STUDIO}decks/${TALK}/slides/${encodeURIComponent(CONCLUSION)}`);
+  await page.getByTestId("tool-violations").click();
   await expect(panel(page)).toHaveText("Matches the blueprint.");
 
+  await page.getByTestId("tool-write").click();
   await setMarkdown(page, `${ORIGINAL}\n\n${"More words that push the slide past its limit. ".repeat(5)}`);
   const inline = page.getByTestId("slide-violations");
   await expect(inline).toHaveCount(1);
   await expect(inline.getByRole("listitem")).toHaveText([MESSAGE]);
+  await expect(page.getByTestId("tool-violations-badge")).toHaveText("1");
+  await page.getByTestId("tool-violations").click();
   await expect(panel(page).getByRole("heading")).toHaveText("1 blueprint issue");
   await expect(panel(page).getByRole("listitem")).toHaveText([MESSAGE]);
   const row = page.getByTestId("slide-row").filter({ hasText: "5." });
@@ -61,15 +65,18 @@ test("clicking a violation in the deck header opens its slide; fixing it clears 
 }) => {
   await page.goto(`${STUDIO}decks/${TALK}`);
   await expect(page.getByTestId("violation-badge")).toHaveText(["1"]);
+  await page.getByTestId("tool-violations").click();
   await panel(page).getByRole("link", { name: MESSAGE }).click();
   await expect(page).toHaveURL(`${STUDIO}decks/${TALK}/slides/${encodeURIComponent(CONCLUSION)}`);
   await expect(page.getByTestId("slide-violations")).toBeVisible();
 
   // Unsaved fix: the warning clears from the preview's check alone.
+  await page.getByTestId("tool-write").click();
   await setMarkdown(page, ORIGINAL);
   await expect(page.getByTestId("slide-violations")).toHaveCount(0);
-  await expect(panel(page)).toHaveText("Matches the blueprint.");
   await expect(page.getByTestId("violation-badge")).toHaveCount(0);
+  await page.getByTestId("tool-violations").click();
+  await expect(panel(page)).toHaveText("Matches the blueprint.");
   await expect(page.getByTestId("save-status")).toHaveText("Unsaved changes");
   await page.keyboard.press("ControlOrMeta+s");
   await expect(page.getByTestId("save-status")).toHaveText("Saved");
@@ -78,12 +85,14 @@ test("clicking a violation in the deck header opens its slide; fixing it clears 
 
 test("a deck with no blueprint shows no check UI", async ({ page }) => {
   await page.goto(`${STUDIO}decks/${id("system-design.slide.md")}`);
-  await expect(page.getByTestId("slide-thumb").first()).toBeVisible();
+  await expect(page.getByTestId("slide-row").first()).toBeVisible();
+  await page.getByTestId("tool-violations").click();
   await expect(panel(page)).toHaveCount(0);
   await page.goto(`${STUDIO}decks/${id("system-design.slide.md")}/slides/${encodeURIComponent("#1")}`);
   await expect(page.getByTestId("save-status")).toHaveText("Saved");
   await setMarkdown(page, "# Anything\n\n```\ncode\n```");
   await expect(page.frameLocator('[data-testid="preview"]').getByText("Anything")).toBeVisible();
+  await page.getByTestId("tool-violations").click();
   await expect(panel(page)).toHaveCount(0);
   await expect(page.getByTestId("slide-violations")).toHaveCount(0);
   await expect(page.getByTestId("violation-badge")).toHaveCount(0);

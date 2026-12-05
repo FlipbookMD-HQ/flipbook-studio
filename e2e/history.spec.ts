@@ -42,7 +42,7 @@ test.afterEach(async () => {
 
 const panel = (page: Page) => page.getByTestId("history-panel");
 async function openHistory(page: Page) {
-  await page.getByRole("button", { name: "History" }).click();
+  await page.getByTestId("tool-history").click();
   await expect(panel(page)).toBeVisible();
 }
 
@@ -108,6 +108,7 @@ test("without git, History is disabled with its reason and editing still works",
   await expect(page.getByTestId("history-state")).toContainText("History is off: Git isn't installed");
   await expect(panel(page).getByRole("button", { name: "Save version" })).toBeDisabled();
 
+  await page.getByTestId("tool-write").click();
   await page.getByLabel("Markdown").click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText("\n\nStill editable.");

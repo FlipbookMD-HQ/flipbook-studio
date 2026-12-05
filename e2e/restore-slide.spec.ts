@@ -60,7 +60,7 @@ const entry = (page: Page, note: string) =>
 const versionSlide = (page: Page, n: number) => page.getByTestId("version-slide").nth(n - 1);
 
 async function openHistory(page: Page) {
-  if (!(await panel(page).isVisible())) await page.getByRole("button", { name: "History" }).click();
+  if (!(await panel(page).isVisible())) await page.getByTestId("tool-history").click();
   await expect(panel(page)).toHaveAttribute("data-state", "ready");
 }
 async function openSlide(page: Page, slideId: string) {
@@ -91,6 +91,7 @@ test("save v1, edit slide 2 and delete slide 3, restore both from v1: order and 
   const head = git("rev-parse", "HEAD").trim();
 
   // Edit slide 2 and save it.
+  await page.getByTestId("tool-write").click();
   await page.getByLabel("Markdown").click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText("\nEdited after v1.");
@@ -123,8 +124,10 @@ test("save v1, edit slide 2 and delete slide 3, restore both from v1: order and 
   await expect(page.getByTestId("slide-restored")).toContainText("Restored slide “Name the decision”");
   await expect(undoButton(page)).toHaveAccessibleName('Undo: Restore slide "Name the decision"');
   await expect(page).toHaveURL(new RegExp(`/slides/${encodeURIComponent(S2)}$`));
+  await page.getByTestId("tool-write").click();
   await expect(page.getByLabel("Markdown")).not.toContainText("Edited after v1.");
   expect(await read(S2)).toBe(s2);
+  await page.getByTestId("tool-history").click();
   await expect(versionSlide(page, 2)).toHaveAttribute("data-status", "same");
 
   // Restore slide 3: it goes back at its old position, and the editor opens it.
@@ -134,6 +137,7 @@ test("save v1, edit slide 2 and delete slide 3, restore both from v1: order and 
   await expect(page.getByTestId("slide-restored")).toContainText("Restored slide “Show the limit”");
   await expect(rows(page)).toHaveCount(5);
   await expect(page).toHaveURL(new RegExp(`/slides/${encodeURIComponent(S3)}$`));
+  await page.getByTestId("tool-write").click();
   await expect(page.getByLabel("Markdown")).toContainText("Show the limit");
   await expect(undoButton(page)).toHaveAccessibleName('Undo: Restore slide "Show the limit"');
   expect(await read(S3)).toBe(s3);
@@ -168,10 +172,12 @@ test("unsaved edits disable Restore this slide; a folder deck shows no position 
   await expect(page.getByTestId("slide-restore-blocked")).toContainText("Save or discard your edits first");
   await expect(page.getByTestId("version-single-help")).toHaveCount(0);
 
+  await page.getByTestId("tool-write").click();
   await page.getByLabel("Markdown").click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.press("Backspace");
   await expect(page.getByTestId("save-status")).toHaveText("Saved");
+  await page.getByTestId("tool-history").click();
   await expect(restore).toBeEnabled();
 });
 

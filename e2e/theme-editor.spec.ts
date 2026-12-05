@@ -61,7 +61,7 @@ test("a saved library theme shows on a deck with style: <name>", async ({ page }
   );
 
   await page.goto(`${STUDIO}decks/${id("styled.slide.md")}`);
-  const thumb = page.getByTitle("Slide 1: Styled deck");
+  const thumb = page.getByTestId("preview");
   await expect
     .poll(async () => (await thumb.getAttribute("srcdoc")) ?? "")
     .toContain("--slide-accent: #00ff88");

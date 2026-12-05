@@ -107,6 +107,7 @@ test("a topic and a kit give a deck that follows the blueprint and passes flipbo
   expect(prompts[0]).toContain("<topic>\nWatching the Marvel films in order\n</topic>");
   const errors = flipbookCheck(path.join(workspace, "marvel-guide"));
   if (errors) expect(errors).toEqual([]);
+  await page.getByTestId("tool-violations").click();
   await expect(page.getByText("Matches the blueprint.")).toBeVisible();
 });
 
@@ -160,5 +161,6 @@ test("when repairs run out, the deck is saved and opens at the failing slide", a
   await expect(page).toHaveURL(
     new RegExp(`/decks/${id("too-long")}/slides/${encodeURIComponent("slides/03_timeline.slide.md")}`),
   );
+  await page.getByTestId("tool-violations").click();
   await expect(page.getByTestId("check-panel")).toContainText("maximum is 5");
 });

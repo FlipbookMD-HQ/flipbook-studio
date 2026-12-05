@@ -3,8 +3,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createBrowserRouter } from "react-router-dom";
 import { WorkspaceScreen } from "./screens/WorkspaceScreen";
-import { DeckScreen } from "./screens/DeckScreen";
-import { SlideEditor } from "./screens/SlideEditor";
+import { DeckStudioScreen } from "./screens/DeckStudioScreen";
 import { ThemesScreen } from "./screens/ThemesScreen";
 import { ThemeEditor } from "./screens/ThemeEditor";
 import { TemplatesScreen } from "./screens/TemplatesScreen";
@@ -34,8 +33,8 @@ const router = createBrowserRouter([
       { path: "/setup", element: <SetupAdminScreen /> },
       { path: "/login", element: <LoginScreen /> },
       { path: "/", element: <WorkspaceScreen /> },
-      { path: "/decks/:id", element: <DeckScreen /> },
-      { path: "/decks/:id/slides/:slideId", element: <SlideEditor /> },
+      { path: "/decks/:id", element: <DeckStudioScreen /> },
+      { path: "/decks/:id/slides/:slideId", element: <DeckStudioScreen /> },
       { path: "/kits/themes", element: <ThemesScreen /> },
       { path: "/kits/themes/new", element: <ThemeEditor /> },
       { path: "/kits/themes/:scope/:name", element: <ThemeEditor /> },

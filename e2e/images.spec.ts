@@ -66,6 +66,7 @@ const slideText = (slide: string) => fs.readFile(path.join(workspace, "talk", sl
  * dropped), so a navigation right after can't abort an upload still in flight. */
 async function uploadOnDeck(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[]) {
   await page.goto(`${studio.url}decks/${DECK}`);
+  await page.getByTestId("tool-media").click();
   let done = 0;
   const allAnswered = new Promise<void>((resolve) => {
     const onDone = (request: Request) => {
@@ -267,6 +268,7 @@ test("deleting a used image lists its slides and asks first; an unused one goes 
   await fs.writeFile(path.join(assetsDir(), "spare.png"), BLUE);
   await fs.writeFile(path.join(workspace, "talk", SLIDE_2), "# Point\n\n![Used](assets/used.png)\n");
   await page.goto(`${studio.url}decks/${DECK}`);
+  await page.getByTestId("tool-media").click();
   const spare = page.getByTestId("image-card").filter({ hasText: "spare.png" });
   await spare.getByRole("button", { name: /Delete/ }).click();
   await expect(spare).toHaveCount(0);

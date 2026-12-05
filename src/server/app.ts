@@ -15,6 +15,7 @@ import {
   CreateDeckRequestSchema,
   CreateTeamUserRequestSchema,
   CSRF_HEADER,
+  PatchDeckRequestSchema,
   ExportRequestSchema,
   CreateKitRequestSchema,
   KitPreviewRequestSchema,
@@ -93,6 +94,7 @@ import {
   duplicateWorkspaceDeck,
   findDeck,
   orderSlides,
+  patchDeck,
   previewSlide,
   saveSlide,
   slideLabel,
@@ -460,6 +462,17 @@ export function createApp(options: AppOptions) {
   });
   api.get("/workspace", async (c) => c.json(await scanWorkspace(options.workspace, options.library)));
   api.get("/decks/:id", async (c) => c.json(await deckDetail(options.workspace, c.req.param("id"))));
+  api.patch("/decks/:id", async (c) => {
+    const patch = PatchDeckRequestSchema.parse(await jsonBody(c));
+    const deck = await findDeck(options.workspace, c.req.param("id"));
+    return c.json(
+      await journal.journaled(
+        deck,
+        () => "Update deck settings",
+        () => patchDeck(options.workspace, c.req.param("id"), patch),
+      ),
+    );
+  });
   api.post("/decks/:id/preview", async (c) => {
     const { slideId, draft } = PreviewRequestSchema.parse(await jsonBody(c));
     return c.json(await previewSlide(options.workspace, c.req.param("id"), slideId, draft));
