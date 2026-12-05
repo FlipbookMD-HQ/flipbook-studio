@@ -426,6 +426,12 @@ describe("team auth, CSRF, rate limiter & RBAC", () => {
         expected: { solo: 200, admin: 200, member: 200, anonymous: 401 },
       },
       {
+        name: "GET /api/decks/:id/cover-preview",
+        method: "GET",
+        path: `/api/decks/${team.deckId}/cover-preview`,
+        expected: { solo: 200, admin: 200, member: 200, anonymous: 401 },
+      },
+      {
         name: "POST /api/decks/:id/preview",
         method: "POST",
         path: `/api/decks/${team.deckId}/preview`,

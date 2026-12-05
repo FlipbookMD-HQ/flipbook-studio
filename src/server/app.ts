@@ -362,6 +362,7 @@ export function createApp(options: AppOptions) {
   // US-30 (1.1.1): sandboxed slide-1 cover preview for workspace cards, Host-checked and LRU-cached.
   const coverPreviews = new CoverPreviewCache(100);
   app.get("/api/decks/:id/cover-preview", async (c) => {
+    if (mode === "team") await authenticateTeamRequest(c, true);
     const { html, hit } = await renderCoverPreview(options.workspace, c.req.param("id"), coverPreviews);
     return c.body(html, 200, {
       "Content-Type": "text/html; charset=utf-8",
