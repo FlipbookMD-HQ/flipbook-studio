@@ -15,6 +15,7 @@ import {
 } from "../../shared/templateFields";
 import { ApiRequestError, createKit, getKit, getWorkspace, previewKit, updateKit } from "../api";
 import { GridEditor } from "./GridEditor";
+import { KitStageLayout } from "./KitStageLayout";
 import { ErrorNotice, Shell } from "./Shell";
 import { templatePath } from "./TemplatesScreen";
 import { DuplicateKitButton } from "./Duplicate";
@@ -258,12 +259,13 @@ export function TemplateEditor() {
   };
 
   return (
-    <Shell
+    <KitStageLayout
       crumb={
         <>
           <Link to="/kits/templates">Templates</Link> · {existing ? existing.name : "New template"}
         </>
       }
+      title={existing ? existing.name : "New template"}
       actions={
         <>
           {!existing ? <DraftKitButton kind="template" /> : null}
@@ -286,19 +288,20 @@ export function TemplateEditor() {
           </button>
         </>
       }
-    >
-      <h1>{existing ? existing.name : "New template"}</h1>
-      {outcomes.length ? (
-        <ul className="outcomes" data-testid="save-outcomes" aria-live="polite">
-          {outcomes.map((outcome) => (
-            <li key={outcome.scope} className={outcome.ok ? "ok" : "failed"}>
-              <strong>{outcome.scope}:</strong> {outcome.message}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <div className="template-editor">
-        <section className="template-form">
+      notices={
+        outcomes.length ? (
+          <ul className="outcomes" data-testid="save-outcomes" aria-live="polite">
+            {outcomes.map((outcome) => (
+              <li key={outcome.scope} className={outcome.ok ? "ok" : "failed"}>
+                <strong>{outcome.scope}:</strong> {outcome.message}
+              </li>
+            ))}
+          </ul>
+        ) : null
+      }
+      inspectorLabel="Template inspector"
+      inspector={
+        <div className="template-form">
           {!existing ? (
             <label className="field">
               <span>Name</span>
@@ -402,34 +405,36 @@ export function TemplateEditor() {
               Saved in {existing.scope === "deck" ? "the deck's templates.yml" : "the library"}.
             </p>
           )}
-        </section>
-        <section className="theme-preview" aria-label="Template preview">
-          {previewErrors.length ? (
-            <p className="warning" role="status">
-              {previewErrors.join(" ")}
-            </p>
-          ) : null}
-          {html ? (
-            <iframe title="Template preview" sandbox="" srcDoc={html} data-testid="template-preview" />
-          ) : (
-            <p>Rendering preview…</p>
-          )}
-        </section>
-      </div>
-      {blocker.state === "blocked" ? (
-        <dialog open className="dialog" aria-labelledby="leave-title">
-          <h2 id="leave-title">Leave without saving?</h2>
-          <p>Your template changes are not saved.</p>
-          <div className="actions">
-            <button type="button" className="danger" onClick={() => blocker.proceed()}>
-              Discard changes
-            </button>
-            <button type="button" onClick={() => blocker.reset()}>
-              Stay
-            </button>
-          </div>
-        </dialog>
-      ) : null}
-    </Shell>
+        </div>
+      }
+      stageLabel="Template preview"
+      stageNotices={
+        previewErrors.length ? (
+          <p className="warning" role="status">
+            {previewErrors.join(" ")}
+          </p>
+        ) : null
+      }
+      previewHtml={html}
+      previewTitle="Template preview"
+      previewTestId="template-preview"
+      previewEmpty={<p>Rendering preview…</p>}
+      dialogs={
+        blocker.state === "blocked" ? (
+          <dialog open className="dialog" aria-labelledby="leave-title">
+            <h2 id="leave-title">Leave without saving?</h2>
+            <p>Your template changes are not saved.</p>
+            <div className="actions">
+              <button type="button" className="danger" onClick={() => blocker.proceed()}>
+                Discard changes
+              </button>
+              <button type="button" onClick={() => blocker.reset()}>
+                Stay
+              </button>
+            </div>
+          </dialog>
+        ) : null
+      }
+    />
   );
 }
