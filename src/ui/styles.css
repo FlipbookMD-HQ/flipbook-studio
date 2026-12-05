@@ -3869,6 +3869,7 @@ a.button.primary:active,
 }
 
 .stage-viewport {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
@@ -3979,6 +3980,7 @@ a.button.primary:active,
 }
 
 .stage-frame-wrap {
+  position: relative;
   flex: 0 0 auto;
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-lg);
@@ -3989,6 +3991,92 @@ a.button.primary:active,
 .stage-frame-wrap iframe {
   display: block;
   border: 0;
+}
+
+.stage-alt-capture {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  background: rgba(37, 99, 235, 0.06);
+}
+
+.stage-jump-overlay {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  z-index: 5;
+  width: min(340px, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.stage-jump-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 0.84rem;
+}
+
+.stage-jump-list {
+  list-style: none;
+  margin: 0;
+  padding: 0.45rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.stage-jump-item {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.55rem;
+  text-align: left;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.stage-jump-item:hover {
+  border-color: var(--accent);
+}
+
+.stage-jump-kind {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.stage-jump-line {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.stage-jump-text {
+  font-size: 0.8rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stage-jump-empty {
+  margin: 0;
+  padding: 0.85rem;
+  font-size: 0.84rem;
 }
 
 .stage-error {

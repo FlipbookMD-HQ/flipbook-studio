@@ -12,7 +12,7 @@ import {
   saveSlide,
 } from "../api";
 import { useAuth } from "../auth";
-import type { ApiError, DeckDetail, SlideDraft, Version, Violation } from "../../shared/api";
+import type { ApiError, DeckDetail, SlideDraft, SourceMapBlock, Version, Violation } from "../../shared/api";
 import { altFromPath, hasImage, imageInsertion, imageLine, replaceFirstImage } from "../images";
 import { AiPanel } from "./AiPanel";
 import { ChatPanel } from "./ChatPanel";
@@ -25,7 +25,7 @@ import { GeneratedUsageNotice } from "./GenerateProgress";
 import { HistoryPanel } from "./HistoryPanel";
 import { ImagesPanel, assetsKey, uploadFiles } from "./ImagesPanel";
 import { InsertImageDialog } from "./InsertImageDialog";
-import { MarkdownEditor } from "./MarkdownEditor";
+import { MarkdownEditor, type LineJumpTarget } from "./MarkdownEditor";
 import { ErrorNotice, Shell } from "./Shell";
 import { SlideFilmstrip } from "./SlideFilmstrip";
 import { SpeakerNotesDrawer } from "./SpeakerNotesDrawer";
@@ -88,6 +88,7 @@ export function DeckStudioScreen() {
   const [base, setBase] = useState<{ draft: SlideDraft; hash: string } | null>(null);
   const [draft, setDraft] = useState<SlideDraft | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [sourceMap, setSourceMap] = useState<SourceMapBlock[]>([]);
   const [liveViolations, setLiveViolations] = useState<Violation[] | null>(null);
   const [previewError, setPreviewError] = useState<ApiError | null>(null);
   const [saveError, setSaveError] = useState<ApiError | null>(null);
@@ -105,6 +106,8 @@ export function DeckStudioScreen() {
 
   // Images & CodeMirror ref.
   const editorView = useRef<EditorView | null>(null);
+  const jumpSeq = useRef(0);
+  const [jumpToLine, setJumpToLine] = useState<LineJumpTarget | null>(null);
   const [imageDialog, setImageDialog] = useState(false);
   const [imageErrors, setImageErrors] = useState<{ name: string; error: ApiError }[]>([]);
   const [imageBusy, setImageBusy] = useState(false);
@@ -132,6 +135,7 @@ export function DeckStudioScreen() {
     setBase(saved);
     setDraft(saved.draft);
     setPreview(slide.html);
+    setSourceMap(slide.sourceMap);
     setPreviewError(null);
     setLiveViolations(null);
     setBlockedHint(null);
@@ -155,6 +159,7 @@ export function DeckStudioScreen() {
         const result = await previewSlide(id, slideId, draft, controller.signal);
         if (ticket !== latest.current) return;
         setPreview(result.html);
+        setSourceMap(result.sourceMap);
         setLiveViolations(result.violations);
         setPreviewError(null);
       } catch (error) {
@@ -532,6 +537,7 @@ export function DeckStudioScreen() {
                         onChange={(markdown) => update({ markdown })}
                         viewRef={editorView}
                         onFiles={(files, pos) => void dropImages(files, pos)}
+                        jumpToLine={jumpToLine}
                       />
                       {imageBusy ? <p className="muted">Uploading…</p> : null}
                       {imageErrors.length ? (
@@ -796,6 +802,15 @@ export function DeckStudioScreen() {
                   const next = data.slides[slide.index + 1];
                   if (next) goToSlide(next.id);
                 }}
+                sourceMap={sourceMap}
+                onJumpToLine={
+                  isViewer
+                    ? undefined
+                    : (line) => {
+                        setActiveTool("write");
+                        setJumpToLine({ line, seq: ++jumpSeq.current });
+                      }
+                }
               />
             )}
 
@@ -865,7 +880,10 @@ export function DeckStudioScreen() {
             setConflict(null);
             void queryClient.invalidateQueries({ queryKey: ["deck", id] });
             loadedFor.current = `${id}:${slideId}`;
-            void previewSlide(id, slideId, null).then((result) => setPreview(result.html));
+            void previewSlide(id, slideId, null).then((result) => {
+              setPreview(result.html);
+              setSourceMap(result.sourceMap);
+            });
           }}
         />
       ) : null}

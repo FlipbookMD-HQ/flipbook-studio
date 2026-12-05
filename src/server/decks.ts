@@ -10,6 +10,7 @@ import {
   ValidationError,
   createDeck,
   duplicateDeck,
+  extractSlideSourceMap,
   loadPresentation,
   insertSlide,
   readSlide,
@@ -28,6 +29,7 @@ import type {
   DuplicateDeckResponse,
   PatchDeckRequest,
   SlideDoc,
+  SourceMapBlock,
   StructureResponse,
 } from "../shared/api.js";
 import { StudioError } from "./errors.js";
@@ -123,6 +125,7 @@ async function slideDoc(
     file: deck.kind === "folder" ? slideId : path.basename(deck.absolute),
     source: slide.source,
     violations: violations.filter((violation) => violation.source === slide.source),
+    sourceMap: extractSlideSourceMap(read.draft.markdown),
   };
   return { doc, hash: read.hash };
 }
@@ -203,7 +206,7 @@ export async function previewSlide(
   id: string,
   slideId: string | null,
   draft: SlideDraft | null,
-): Promise<{ html: string; violations: Violation[] }> {
+): Promise<{ html: string; violations: Violation[]; sourceMap: SourceMapBlock[] }> {
   const deck = await findDeck(root, id);
   let loaded: Loaded;
   try {
@@ -214,9 +217,14 @@ export async function previewSlide(
   }
   const index = slideId == null ? 0 : slideIndex(deck, loaded.presentation, slideId);
   try {
+    const markdown =
+      slideId != null && draft
+        ? draft.markdown
+        : (await readSlide(deck.absolute, slideIdAt(deck, loaded.presentation, index))).draft.markdown;
     return {
       html: await renderSlideDocument(loaded.presentation, index, { assetBase: assetBase(id) }),
       violations: loaded.violations,
+      sourceMap: extractSlideSourceMap(markdown),
     };
   } catch (error) {
     renderError(error);
