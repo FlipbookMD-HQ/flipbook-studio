@@ -98,17 +98,17 @@ test("a script in a slide never runs in the preview", async ({ page }) => {
 test("leaving with unsaved changes asks first", async ({ page }) => {
   await openSlide(page, "08-checklist.md");
   await typeAtEnd(page, "\n\nNot saved yet.");
-  await page.getByRole("link", { name: "Database Indexes", exact: true }).click();
+  await page.getByRole("link", { name: "Decks", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Leave without saving?" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Stay" }).click();
   await expect(page).toHaveURL(slideUrl("08-checklist.md"));
-  await page.getByRole("link", { name: "Database Indexes", exact: true }).click();
+  await page.getByRole("link", { name: "Decks", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Leave without saving?" })
     .getByRole("button", { name: "Leave and discard" })
     .click();
-  await expect(page).toHaveURL(`${STUDIO}decks/${deckId}`);
+  await expect(page).toHaveURL(STUDIO);
 });
 
 test.describe("conflict dialog", () => {
@@ -148,5 +148,51 @@ test.describe("conflict dialog", () => {
     await expect(page.getByLabel("Markdown")).toHaveText("# Disk wins");
     await expect(page.getByTestId("save-status")).toHaveText("Saved");
     expect(await fs.readFile(file, "utf8")).toBe("# Disk wins\n");
+  });
+});
+
+test.describe("US-31 Deck Studio stage, rail, notes, and grid view", () => {
+  test("unknown :slideId redirects cleanly to /decks/:id (slide 1)", async ({ page }) => {
+    await page.goto(`${STUDIO}decks/${deckId}/slides/slides%2Fdoes-not-exist.md`);
+    await expect(page).toHaveURL(`${STUDIO}decks/${deckId}`);
+    await expect(page.getByTestId("missing-slide-toast")).toContainText("opened slide 1");
+    await expect(page.getByTestId("stage-counter")).toContainText("Slide 1 /");
+  });
+
+  test("switching ToolRail drawers and collapsing preserves the in-memory draft", async ({ page }) => {
+    await openSlide(page, "08-checklist.md");
+    await typeAtEnd(page, "\n\nDraft across tools.");
+    await expect(page.getByTestId("save-status")).toHaveText("Unsaved changes");
+
+    // Switch to Media, then collapse, then back to Write.
+    await page.getByTestId("tool-media").click();
+    await expect(page.getByTestId("drawer-media")).toBeVisible();
+    await page.getByTestId("tool-media").click();
+    await expect(page.getByTestId("drawer-media")).toHaveCount(0);
+    await page.getByTestId("tool-write").click();
+    await expect(page.getByLabel("Markdown")).toContainText("Draft across tools.");
+    await expect(page.getByTestId("save-status")).toHaveText("Unsaved changes");
+  });
+
+  test("SpeakerNotesDrawer edits mark dirty and save, and Grid view toggles ?view=grid", async ({ page }) => {
+    await openSlide(page, "08-checklist.md");
+    await page.getByTestId("toggle-notes").click();
+    const notes = page.getByLabel("Speaker notes");
+    await expect(notes).toBeVisible();
+    await notes.fill("Remember to pause here.");
+    await expect(page.getByTestId("save-status")).toHaveText("Unsaved changes");
+
+    // Grid view keeps dirty lock on other slides.
+    await page.getByTestId("toggle-grid").click();
+    await expect(page).toHaveURL(new RegExp("\\?view=grid$"));
+    await expect(page.getByTestId("deck-grid-overview")).toBeVisible();
+    await expect(page.getByTestId("grid-dirty-hint")).toBeVisible();
+
+    // Save with Ctrl/Cmd+S, then click slide 1 in Grid view to return to the stage.
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(page.getByTestId("save-status")).toHaveText("Saved");
+    await page.getByTestId("slide-thumb").first().locator("button").click();
+    await expect(page.getByTestId("stage-canvas")).toBeVisible();
+    await expect(page.getByTestId("stage-counter")).toContainText("Slide 1 /");
   });
 });
