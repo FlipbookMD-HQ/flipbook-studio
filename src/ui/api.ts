@@ -4,6 +4,7 @@ import {
   DeckAssetsResponseSchema,
   UploadAssetResponseSchema,
   type CreateDeckRequest,
+  type PatchDeckRequest,
   DeckDetailSchema,
   AddSlideResponseSchema,
   ExportJobSchema,
@@ -106,6 +107,11 @@ export async function apiFetch<T>(url: string, schema: z.ZodType<T>, init: Reque
 
 export const getWorkspace = () => apiFetch("/api/workspace", WorkspaceSchema);
 export const getDeck = (id: string) => apiFetch(`/api/decks/${encodeURIComponent(id)}`, DeckDetailSchema);
+export const patchDeck = (id: string, request: PatchDeckRequest) =>
+  apiFetch(`/api/decks/${encodeURIComponent(id)}`, DeckDetailSchema, {
+    method: "PATCH",
+    body: JSON.stringify(request),
+  });
 
 export const createDeck = (request: CreateDeckRequest) =>
   apiFetch("/api/decks", DeckDetailSchema, { method: "POST", body: JSON.stringify(request) });

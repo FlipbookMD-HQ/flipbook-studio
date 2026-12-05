@@ -137,7 +137,7 @@ test("reorder and delete undo in order, from the keyboard outside the editor", a
     .click();
   await expect(undoButton(page)).toHaveAccessibleName(/^Undo: Delete slide \d$/);
 
-  await page.locator("h1, .editor-bar").first().click();
+  await page.locator(".stage-toolbar, .studio-statusbar").first().click();
   await page.keyboard.press("ControlOrMeta+z");
   await expect(undoButton(page)).toHaveAccessibleName("Undo: Reorder slides");
   expect(await snapshot()).toEqual(reordered);
@@ -152,7 +152,8 @@ test("reorder and delete undo in order, from the keyboard outside the editor", a
 test("an accepted AI proposal undoes as one step", async ({ page }) => {
   const before = await snapshot();
   await openSlide(page, "slides/01_cover.slide.md");
-  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByTestId("tool-ai").click();
+  await page.getByTestId("drawer-ai").getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByLabel("Message").fill("Shorten slide 3");
   await page.getByRole("button", { name: "Send" }).click();
   await page.getByRole("button", { name: "Accept all" }).click();
@@ -167,6 +168,7 @@ test("an accepted AI proposal undoes as one step", async ({ page }) => {
 test("an image upload undoes from the deck screen", async ({ page }) => {
   const before = await snapshot();
   await page.goto(`${studio.url}decks/${DECK}`);
+  await page.getByTestId("tool-media").click();
   await page
     .getByLabel("Image files")
     .setInputFiles([{ name: "Logo.png", mimeType: "image/png", buffer: png() }]);

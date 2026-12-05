@@ -1,8 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { parseDocument } from "yaml";
 import {
   FileConflictError,
   LastSlideError,
+  atomicWrite,
   hashBytes,
   TEMPLATES,
   ValidationError,
@@ -24,6 +26,7 @@ import type {
   DeckDetail,
   DuplicateDeckRequest,
   DuplicateDeckResponse,
+  PatchDeckRequest,
   SlideDoc,
   StructureResponse,
 } from "../shared/api.js";
@@ -264,6 +267,75 @@ export async function saveSlide(
   const index = slideIndex(deck, loaded.presentation, saved.slideId);
   const { doc } = await slideDoc(deck, loaded, id, index);
   return { slide: doc, hashes: saved.hashes, violations: loaded.violations };
+}
+
+function applyYamlDeckPatch(source: string, patch: PatchDeckRequest): string {
+  const doc = parseDocument(source);
+  if (patch.title !== undefined) doc.set("title", patch.title);
+  if (patch.theme !== undefined) doc.set("theme", patch.theme);
+  if (patch.group !== undefined) {
+    if (patch.group === null) doc.delete("group");
+    else doc.set("group", patch.group);
+  }
+  if (patch.style !== undefined) {
+    if (patch.style === null) doc.delete("style");
+    else doc.set("style", patch.style);
+  }
+  return doc.toString();
+}
+
+/** PATCH /api/decks/:id: updates deck-level title, theme, group, or style in place (D5). */
+export async function patchDeck(root: string, id: string, request: PatchDeckRequest): Promise<DeckDetail> {
+  const deck = await findDeck(root, id);
+  const targetFile = deck.kind === "folder" ? path.join(deck.absolute, "presentation.yml") : deck.absolute;
+  const relFile = deck.kind === "folder" ? "presentation.yml" : path.basename(deck.absolute);
+  const before = await fs.readFile(targetFile);
+  const currentHash = hashBytes(before);
+  if (currentHash !== request.baseHash) {
+    throw new StudioError(409, "FILE_CONFLICT", STRUCTURE_CONFLICT, {
+      path: relFile,
+      details: { currentHash },
+    });
+  }
+
+  const text = before.toString("utf8");
+  let nextText: string;
+  if (deck.kind === "folder") {
+    nextText = applyYamlDeckPatch(text, request);
+  } else {
+    const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/);
+    if (match) {
+      const eol = text.includes("\r\n") ? "\r\n" : "\n";
+      const patchedYaml = applyYamlDeckPatch(match[1]!, request).replace(/\r?\n$/, "");
+      nextText = `---${eol}${patchedYaml}${eol}---${match[2]}${text.slice(match[0].length)}`;
+    } else {
+      const eol = text.includes("\r\n") ? "\r\n" : "\n";
+      const patchedYaml = applyYamlDeckPatch("", request).replace(/\r?\n$/, "");
+      nextText = `---${eol}${patchedYaml}${eol}---${eol}${text}`;
+    }
+  }
+
+  const nextBuf = Buffer.from(nextText, "utf8");
+  try {
+    await atomicWrite(targetFile, nextBuf, { baseHash: request.baseHash, roots: [root] });
+  } catch (error) {
+    writeFailure(error, relFile, STRUCTURE_CONFLICT);
+  }
+
+  try {
+    await loadDeck(deck);
+  } catch (error) {
+    // Restore original bytes if the new theme/group fails to load.
+    await atomicWrite(targetFile, before, { baseHash: hashBytes(nextBuf), roots: [root] }).catch(
+      () => undefined,
+    );
+    if (error instanceof StudioError) {
+      throw new StudioError(422, "VALIDATION_FAILED", error.message, { path: relFile });
+    }
+    throw error;
+  }
+
+  return deckDetail(root, id);
 }
 
 const STRUCTURE_CONFLICT = "The deck changed on disk since you opened it.";

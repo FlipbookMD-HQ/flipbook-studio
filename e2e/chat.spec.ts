@@ -67,7 +67,8 @@ test.afterEach(async () => {
 async function openChat(page: Page, slide = "slides/01_cover.slide.md") {
   await page.goto(`${studio.url}decks/${id("talk")}/slides/${encodeURIComponent(slide)}`);
   await expect(page.getByTestId("save-status")).toHaveText("Saved");
-  await page.getByRole("button", { name: "Chat" }).click();
+  await page.getByTestId("tool-ai").click();
+  await page.getByTestId("drawer-ai").getByRole("button", { name: "Chat", exact: true }).click();
 }
 async function ask(page: Page, message: string) {
   await page.getByLabel("Message").fill(message);
@@ -116,12 +117,14 @@ test("an edit to a slide changed by hand after the proposal is stale", async ({ 
   await ask(page, "Split slide 3 into two");
   await expect(page.getByTestId("op-card")).toHaveCount(2);
 
+  await page.getByTestId("tool-write").click();
   await page.getByLabel("Markdown").click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText("\n\nEdited by hand.");
   await page.keyboard.press("ControlOrMeta+s");
   await expect(page.getByTestId("save-status")).toHaveText("Saved");
 
+  await page.getByTestId("tool-ai").click();
   const update = page.getByTestId("op-card").first();
   await expect(update).toHaveAttribute("data-state", "stale");
   await expect(update.getByRole("button", { name: "Accept" })).toHaveCount(0);
@@ -140,6 +143,7 @@ test("a text-only reply shows no review", async ({ page }) => {
 test("the chat is disabled without a model", async ({ page }) => {
   await boot(false);
   await page.goto(`${studio.url}decks/${id("talk")}/slides/${encodeURIComponent(S3)}`);
+  await page.getByTestId("tool-ai").click();
   const panel = page.getByRole("complementary", { name: "Deck chat" });
   await expect(panel.getByRole("button", { name: "Chat" })).toBeDisabled();
   await expect(panel.getByRole("link", { name: "Set up a local model" })).toBeVisible();
