@@ -88,6 +88,7 @@ describe("SpeakerNotesDrawer & DeckGridOverview (US-31 · M1.3)", () => {
         file: "slides/01.md",
         source: "slides/01.md",
         violations: [],
+        sourceMap: [],
       },
       {
         id: "s2",
@@ -100,6 +101,7 @@ describe("SpeakerNotesDrawer & DeckGridOverview (US-31 · M1.3)", () => {
         file: "slides/02.md",
         source: "slides/02.md",
         violations: [],
+        sourceMap: [],
       },
     ];
     const html = renderToStaticMarkup(
