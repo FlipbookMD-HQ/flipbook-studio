@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve, type ServerType } from "@hono/node-server";
 import { createApp } from "./app.js";
+import { AuthStore, AuthStoreCorruptError } from "./auth/store.js";
 import { createToken } from "./guard.js";
 import { SettingsStore, configDir } from "./settings.js";
 import { normalizeBaseUrl } from "./llm/provider.js";
@@ -14,7 +15,7 @@ import { resetGenerationTemp } from "./ai/generate.js";
 export const DEFAULT_PORT = 4321;
 export const HOST = "127.0.0.1";
 
-export const EXIT = { ok: 0, usage: 1, workspace: 2, library: 3, bind: 4 } as const;
+export const EXIT = { ok: 0, usage: 1, workspace: 2, library: 3, bind: 4, team: 5, auth: 6 } as const;
 
 export class LaunchError extends Error {
   constructor(
@@ -30,18 +31,33 @@ export interface LaunchOptions {
   port: number;
   open: boolean;
   library: string;
+  team?: boolean;
+  host?: string;
 }
 
 export const USAGE = `Flipbook Studio
 
 Usage:
-  flipbook-studio [workspace] [--port <n>] [--no-open] [--library <dir>]
+  flipbook-studio [workspace] [--port <n>] [--no-open] [--library <dir>] [--team] [--host <addr>]
 
 Options:
   --port <n>         Port to try first (default ${DEFAULT_PORT}; a free port is used when it is busy)
   --no-open          Print the URL without opening a browser
   --library <dir>    Library for themes, templates and kits (default ~/Documents/flipbook)
+  --team             Enable multi-user team authentication (or set FLIPBOOK_STUDIO_TEAM=1)
+  --host <addr>      Bind address in team mode (default ${HOST}; requires --team)
   -h, --help         Show this help`;
+
+export function isLoopbackHost(host: string): boolean {
+  const lower = host.toLowerCase();
+  return (
+    lower === "127.0.0.1" ||
+    lower === "::1" ||
+    lower === "localhost" ||
+    lower.startsWith("127.") ||
+    lower === "::ffff:127.0.0.1"
+  );
+}
 
 export function defaultLibrary(): string {
   const override = process.env.FLIPBOOK_HOME;
@@ -49,7 +65,9 @@ export function defaultLibrary(): string {
   return path.join(os.homedir(), "Documents", "flipbook");
 }
 
-export function parseArgs(argv: string[]): LaunchOptions | "help" {
+export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): LaunchOptions | "help" {
+  let team = env.FLIPBOOK_STUDIO_TEAM === "1";
+  let host: string | undefined;
   const options: LaunchOptions = {
     workspace: ".",
     port: DEFAULT_PORT,
@@ -67,6 +85,8 @@ export function parseArgs(argv: string[]): LaunchOptions | "help" {
     };
     if (arg === "-h" || arg === "--help") return "help";
     if (arg === "--no-open") options.open = false;
+    else if (arg === "--team") team = true;
+    else if (arg === "--host") host = value();
     else if (arg === "--port") {
       const port = Number(value());
       if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -80,7 +100,18 @@ export function parseArgs(argv: string[]): LaunchOptions | "help" {
       workspaceSet = true;
     }
   }
+  if (host !== undefined && !team) {
+    throw new LaunchError(
+      EXIT.team,
+      "--host requires --team so Studio never binds to the network without authentication.",
+    );
+  }
+  if (host !== undefined && net.isIP(host) === 0 && host !== "localhost") {
+    throw new LaunchError(EXIT.team, `Invalid bind address: ${host}`);
+  }
   options.workspace = path.resolve(options.workspace);
+  options.team = team;
+  options.host = host ?? HOST;
   return options;
 }
 
@@ -100,19 +131,19 @@ export async function checkLibrary(library: string): Promise<void> {
   }
 }
 
-function portFree(port: number): Promise<boolean> {
+function portFree(port: number, host: string): Promise<boolean> {
   return new Promise((resolve) => {
     const probe = net.createServer();
     probe.once("error", () => resolve(false));
-    probe.listen(port, HOST, () => probe.close(() => resolve(true)));
+    probe.listen(port, host, () => probe.close(() => resolve(true)));
   });
 }
 
-function freePort(): Promise<number> {
+function freePort(host: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = net.createServer();
     probe.once("error", reject);
-    probe.listen(0, HOST, () => {
+    probe.listen(0, host, () => {
       const address = probe.address();
       probe.close(() =>
         address && typeof address === "object" ? resolve(address.port) : reject(new Error("No port")),
@@ -124,9 +155,10 @@ function freePort(): Promise<number> {
 function listen(
   app: ReturnType<typeof createApp>,
   port: number,
+  host: string,
 ): Promise<{ server: ServerType; port: number }> {
   return new Promise((resolve, reject) => {
-    const server = serve({ fetch: app.fetch, hostname: HOST, port }, (info) =>
+    const server = serve({ fetch: app.fetch, hostname: host, port }, (info) =>
       resolve({ server, port: info.port }),
     );
     server.once("error", reject);
@@ -170,12 +202,35 @@ export async function launch(
   deps: { open?: (url: string) => void; log?: (line: string) => void; uiDir?: string } = {},
 ): Promise<Launched> {
   const log = deps.log ?? ((line: string) => console.log(line));
+  const team = options.team ?? false;
+  const host = options.host ?? HOST;
+  if (!team && host !== HOST) {
+    throw new LaunchError(
+      EXIT.team,
+      "--host requires --team so Studio never binds to the network without authentication.",
+    );
+  }
+  if (team && net.isIP(host) === 0 && host !== "localhost") {
+    throw new LaunchError(EXIT.team, `Invalid bind address: ${host}`);
+  }
   const workspace = await checkWorkspace(options.workspace);
   await checkLibrary(options.library);
   // A crash mid-generation leaves a run folder; nothing in it is ever needed again (D17).
   await resetGenerationTemp(workspace).catch(() => {});
   // Core reads the library location from FLIPBOOK_HOME.
   process.env.FLIPBOOK_HOME = options.library;
+
+  let authStore: AuthStore | undefined;
+  if (team) {
+    try {
+      authStore = await AuthStore.open(configDir());
+    } catch (error) {
+      if (error instanceof AuthStoreCorruptError) {
+        throw new LaunchError(EXIT.auth, error.message);
+      }
+      throw error;
+    }
+  }
 
   const settings = await SettingsStore.open(configDir(), log);
   const token = createToken();
@@ -188,21 +243,33 @@ export async function launch(
     uiDir: deps.uiDir ?? uiDir(),
     log,
     settings,
+    mode: team ? "team" : "solo",
+    host,
+    authStore,
   });
 
   let bound: { server: ServerType; port: number };
   try {
-    const first = (await portFree(options.port)) ? options.port : await freePort();
-    bound = await listen(app, first);
+    const first = (await portFree(options.port, host)) ? options.port : await freePort(host);
+    bound = await listen(app, first, host);
   } catch (error) {
-    throw new LaunchError(EXIT.bind, `Could not listen on ${HOST}: ${(error as Error).message}`);
+    throw new LaunchError(EXIT.bind, `Could not listen on ${host}: ${(error as Error).message}`);
   }
   boundPort = bound.port;
-  const url = `http://${HOST}:${bound.port}/`;
+  const displayHost =
+    host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host.includes(":") ? `[${host}]` : host;
+  const url = `http://${displayHost}:${bound.port}/`;
   if (bound.port !== options.port) log(`Port ${options.port} is busy; using ${bound.port}.`);
+  const modeLine = team ? `\n  Mode:      team` : "";
+  const bindLine = team && host !== displayHost ? `\n  Listen:    ${host}:${bound.port}` : "";
   log(
-    `Flipbook Studio\n  URL:       ${url}\n  Workspace: ${workspace}\n  Library:   ${options.library}\n  LLM:       ${llmBanner(settings)}`,
+    `Flipbook Studio\n  URL:       ${url}${modeLine}${bindLine}\n  Workspace: ${workspace}\n  Library:   ${options.library}\n  LLM:       ${llmBanner(settings)}`,
   );
+  if (team && !isLoopbackHost(host)) {
+    log(
+      `WARNING: Studio is listening on ${host} over plain HTTP. Traffic on untrusted networks is unencrypted — use Tailscale or an HTTPS reverse proxy.`,
+    );
+  }
   // US-23 (D43): git is checked once, at startup; without git 2.30+ only History is off.
   const git = await app.git.check();
   if (!git.ok) log(`Warning: ${git.reason} Version history is off; everything else works.`);

@@ -10,10 +10,12 @@ export async function startStudio(
   library = path.resolve("fixtures/library"),
   /** Extra environment: fake provider URLs (US-21), or an isolated HOME and git config (US-23). */
   env: NodeJS.ProcessEnv = {},
+  /** Extra CLI flags (for example `["--team"]` in US-22). */
+  extraArgs: string[] = [],
 ): Promise<{ url: string; banner: string; child: ChildProcess }> {
   const child = spawn(
     process.execPath,
-    ["bin/flipbook-studio.js", workspace, "--no-open", "--port", String(port)],
+    ["bin/flipbook-studio.js", workspace, "--no-open", "--port", String(port), ...extraArgs],
     {
       env: {
         ...process.env,

@@ -63,6 +63,20 @@ import {
   RestoreResponseSchema,
   VersionViewResponseSchema,
   SlideRestoreResponseSchema,
+  CSRF_HEADER,
+  AuthSessionResponseSchema,
+  type AuthSessionResponse,
+  AuthLoginResponseSchema,
+  type AuthLoginRequest,
+  type AuthLoginResponse,
+  type AuthSetupRequest,
+  TeamUsersResponseSchema,
+  TeamUserViewSchema,
+  type CreateTeamUserRequest,
+  type UpdateTeamUserRequest,
+  MemberSettingsViewSchema,
+  type MemberSettingsView,
+  type SettingsView,
 } from "../shared/api";
 import { z } from "zod";
 import { DECK_WRITTEN, isDeckWrite } from "./undo";
@@ -80,23 +94,95 @@ function token(): string {
   return document.querySelector<HTMLMetaElement>(`meta[name="${TOKEN_META}"]`)?.content ?? "";
 }
 
-/** Every Studio API call goes through here so it carries the launch token. */
-export async function apiFetch<T>(url: string, schema: z.ZodType<T>, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
+let csrfToken: string | null = null;
+let authRedirectHandler: ((target: "/setup" | "/login") => void) | null = null;
+
+export function setCsrfToken(next: string | null): void {
+  csrfToken = next;
+}
+
+export function setAuthRedirectHandler(handler: ((target: "/setup" | "/login") => void) | null): void {
+  authRedirectHandler = handler;
+}
+
+function isMutatingMethod(method: string | undefined): boolean {
+  const upper = (method ?? "GET").toUpperCase();
+  return upper === "POST" || upper === "PUT" || upper === "PATCH" || upper === "DELETE";
+}
+
+function buildHeaders(
+  method: string | undefined,
+  initHeaders?: HeadersInit,
+  body?: BodyInit | null,
+): Headers {
+  const headers = new Headers(initHeaders);
   headers.set(TOKEN_HEADER, token());
+  if (csrfToken && isMutatingMethod(method)) {
+    headers.set(CSRF_HEADER, csrfToken);
+  }
   // A FormData body sets its own multipart content type (with the boundary).
-  if (init.body != null && !(init.body instanceof FormData) && !headers.has("content-type"))
+  if (body != null && !(body instanceof FormData) && !headers.has("content-type"))
     headers.set("content-type", "application/json");
+  return headers;
+}
+
+function handleAuthError(error: ApiError): void {
+  if (error.code === "AUTH_SETUP_REQUIRED") {
+    csrfToken = null;
+    if (authRedirectHandler) authRedirectHandler("/setup");
+    else if (typeof window !== "undefined" && window.location.pathname !== "/setup")
+      window.location.assign("/setup");
+  } else if (error.code === "AUTH_REQUIRED") {
+    csrfToken = null;
+    if (authRedirectHandler) authRedirectHandler("/login");
+    else if (typeof window !== "undefined" && window.location.pathname !== "/login")
+      window.location.assign("/login");
+  }
+}
+
+async function refreshCsrfSession(): Promise<boolean> {
+  const res = await fetch("/api/auth/session", { headers: buildHeaders("GET") });
+  if (!res.ok) return false;
+  const parsed = AuthSessionResponseSchema.safeParse(await res.json().catch(() => null));
+  if (!parsed.success) return false;
+  csrfToken = parsed.data.csrfToken;
+  if (parsed.data.setupRequired) {
+    handleAuthError({ code: "AUTH_SETUP_REQUIRED", message: "Create an Admin account first." });
+    return false;
+  }
+  if (parsed.data.mode === "team" && !parsed.data.user) {
+    handleAuthError({ code: "AUTH_REQUIRED", message: "Sign in to continue." });
+    return false;
+  }
+  return Boolean(csrfToken);
+}
+
+/** Every Studio API call goes through here so it carries the launch token and team CSRF header. */
+export async function apiFetch<T>(
+  url: string,
+  schema: z.ZodType<T>,
+  init: RequestInit = {},
+  retried = false,
+): Promise<T> {
+  const headers = buildHeaders(init.method, init.headers, init.body);
   const response = await fetch(url, { ...init, headers });
   const body: unknown = response.status === 204 ? undefined : await response.json().catch(() => null);
   if (!response.ok) {
     const envelope = ErrorEnvelopeSchema.safeParse(body);
-    throw new ApiRequestError(
-      response.status,
-      envelope.success
-        ? envelope.data.error
-        : { code: "INTERNAL", message: `Request failed with ${response.status}.` },
-    );
+    const apiError: ApiError = envelope.success
+      ? envelope.data.error
+      : { code: "INTERNAL", message: `Request failed with ${response.status}.` };
+    if (
+      !retried &&
+      response.status === 403 &&
+      apiError.code === "CSRF_INVALID" &&
+      url !== "/api/auth/session" &&
+      (await refreshCsrfSession())
+    ) {
+      return apiFetch(url, schema, init, true);
+    }
+    handleAuthError(apiError);
+    throw new ApiRequestError(response.status, apiError);
   }
   // US-17: any deck write may add an undo step.
   if (isDeckWrite(init.method ?? "GET", url) && typeof window !== "undefined")
@@ -179,11 +265,17 @@ export async function followJob(
   signal: AbortSignal,
 ): Promise<void> {
   const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/events`, {
-    headers: { [TOKEN_HEADER]: token() },
+    headers: buildHeaders("GET"),
     signal,
   });
-  if (!response.ok || !response.body)
-    throw new ApiRequestError(response.status, { code: "JOB_NOT_FOUND", message: "The export is gone." });
+  if (!response.ok || !response.body) {
+    const envelope = ErrorEnvelopeSchema.safeParse(await response.json().catch(() => null));
+    const apiError = envelope.success
+      ? envelope.data.error
+      : ({ code: "JOB_NOT_FOUND", message: "The export is gone." } satisfies ApiError);
+    handleAuthError(apiError);
+    throw new ApiRequestError(response.status, apiError);
+  }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   for (;;) {
@@ -254,8 +346,54 @@ export const copyKit = (kind: KitKind, name: string, request: CopyKitRequest) =>
     body: JSON.stringify(request),
   });
 
-// US-11: settings and the local LLM.
-export const getSettings = () => apiFetch("/api/settings", SettingsViewSchema);
+// US-11: settings and the local LLM (US-22: Members receive a redacted AI status view).
+export const AnySettingsViewSchema = z.union([SettingsViewSchema, MemberSettingsViewSchema]);
+export type AnySettingsView = SettingsView | MemberSettingsView;
+export const isMemberSettings = (value: AnySettingsView): value is MemberSettingsView =>
+  "aiAvailable" in value;
+export const getSettings = () => apiFetch("/api/settings", AnySettingsViewSchema);
+
+// US-22: team authentication and user management.
+export const getAuthSession = async (): Promise<AuthSessionResponse> => {
+  const session = await apiFetch("/api/auth/session", AuthSessionResponseSchema);
+  csrfToken = session.csrfToken;
+  return session;
+};
+
+export const setupAdmin = async (request: AuthSetupRequest): Promise<AuthLoginResponse> => {
+  const result = await apiFetch("/api/auth/setup", AuthLoginResponseSchema, {
+    method: "POST",
+    body: JSON.stringify(request),
+  });
+  csrfToken = result.csrfToken;
+  return result;
+};
+
+export const login = async (request: AuthLoginRequest): Promise<AuthLoginResponse> => {
+  const result = await apiFetch("/api/auth/login", AuthLoginResponseSchema, {
+    method: "POST",
+    body: JSON.stringify(request),
+  });
+  csrfToken = result.csrfToken;
+  return result;
+};
+
+export const logout = async (): Promise<void> => {
+  await apiFetch("/api/auth/logout", z.undefined(), { method: "POST" });
+  csrfToken = null;
+};
+
+export const getTeamUsers = () => apiFetch("/api/team/users", TeamUsersResponseSchema);
+export const createTeamUser = (request: CreateTeamUserRequest) =>
+  apiFetch("/api/team/users", z.object({ user: TeamUserViewSchema }), {
+    method: "POST",
+    body: JSON.stringify(request),
+  });
+export const updateTeamUser = (userId: string, request: UpdateTeamUserRequest) =>
+  apiFetch(`/api/team/users/${encodeURIComponent(userId)}`, z.object({ user: TeamUserViewSchema }), {
+    method: "PATCH",
+    body: JSON.stringify(request),
+  });
 export const putSettings = (patch: SettingsPatch) =>
   apiFetch("/api/settings", SettingsViewSchema, { method: "PUT", body: JSON.stringify(patch) });
 // US-21: paid providers. Responses carry the key only as a hint.
@@ -317,18 +455,17 @@ export async function streamAi(
 ) {
   const response = await fetch(url, {
     method: "POST",
-    headers: { [TOKEN_HEADER]: token(), "content-type": "application/json" },
+    headers: buildHeaders("POST", { "content-type": "application/json" }),
     body: JSON.stringify(body),
     signal,
   });
   if (!response.ok || !response.body) {
     const envelope = ErrorEnvelopeSchema.safeParse(await response.json().catch(() => null));
-    throw new ApiRequestError(
-      response.status,
-      envelope.success
-        ? envelope.data.error
-        : { code: "INTERNAL", message: `Request failed with ${response.status}.` },
-    );
+    const apiError: ApiError = envelope.success
+      ? envelope.data.error
+      : { code: "INTERNAL", message: `Request failed with ${response.status}.` };
+    handleAuthError(apiError);
+    throw new ApiRequestError(response.status, apiError);
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
@@ -364,9 +501,8 @@ export const applyProposal = (id: string, opIds: string[]) =>
   });
 
 export async function discardProposal(id: string): Promise<void> {
-  await fetch(`/api/proposals/${encodeURIComponent(id)}`, {
+  await apiFetch(`/api/proposals/${encodeURIComponent(id)}`, z.undefined(), {
     method: "DELETE",
-    headers: { [TOKEN_HEADER]: token() },
   });
 }
 
@@ -459,16 +595,15 @@ const versionSlideUrl = (deckId: string, sha: string, slideId: string) =>
   `${deckUrl(deckId)}/versions/${encodeURIComponent(sha)}/slides/${encodeURIComponent(slideId)}`;
 export async function getVersionPreview(deckId: string, sha: string, slideId: string): Promise<string> {
   const response = await fetch(`${versionSlideUrl(deckId, sha, slideId)}/preview`, {
-    headers: { [TOKEN_HEADER]: token() },
+    headers: buildHeaders("GET"),
   });
   if (!response.ok) {
     const envelope = ErrorEnvelopeSchema.safeParse(await response.json().catch(() => null));
-    throw new ApiRequestError(
-      response.status,
-      envelope.success
-        ? envelope.data.error
-        : { code: "INTERNAL", message: `Request failed with ${response.status}.` },
-    );
+    const apiError: ApiError = envelope.success
+      ? envelope.data.error
+      : { code: "INTERNAL", message: `Request failed with ${response.status}.` };
+    handleAuthError(apiError);
+    throw new ApiRequestError(response.status, apiError);
   }
   return response.text();
 }

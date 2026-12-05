@@ -33,20 +33,37 @@ function forbidden(message: string): never {
 }
 
 /** Host allowlist: blocks DNS rebinding. Applies to every route, including index.html and files/*. */
-export function checkHost(headers: Headers, port: number): void {
+export function checkHost(
+  headers: Headers,
+  port: number,
+  boundHost?: string,
+  mode: "solo" | "team" = "solo",
+): void {
   const host = headers.get("host");
-  if (!host || !allowedHosts(port).has(host.toLowerCase())) forbidden("Request Host is not this Studio.");
+  if (!host) forbidden("Request Host is not this Studio.");
+  if (mode === "team" && boundHost) {
+    const lower = boundHost.toLowerCase();
+    if (lower === "0.0.0.0" || lower === "::") return;
+    const allowed = allowedHosts(port);
+    allowed.add(`${lower}:${port}`);
+    if (lower.includes(":")) allowed.add(`[${lower}]:${port}`);
+    if (!allowed.has(host.toLowerCase())) forbidden("Request Host is not this Studio.");
+    return;
+  }
+  if (!allowedHosts(port).has(host.toLowerCase())) forbidden("Request Host is not this Studio.");
 }
 
-/** Full /api guard: Host, Origin, Sec-Fetch-Site and the launch token. */
-export function checkApiRequest(headers: Headers, port: number, token: string): void {
-  checkHost(headers, port);
+/** Checks Origin (matching Host) and Sec-Fetch-Site (same-origin or none). */
+export function checkOriginAndFetchSite(headers: Headers, allowHttps = false): void {
   const origin = headers.get("origin");
   if (origin != null) {
     let originHost: string;
     try {
       const parsed = new URL(origin);
-      if (parsed.protocol !== "http:") forbidden("Request Origin is not this Studio.");
+      const validProtocol = allowHttps
+        ? parsed.protocol === "http:" || parsed.protocol === "https:"
+        : parsed.protocol === "http:";
+      if (!validProtocol) forbidden("Request Origin is not this Studio.");
       originHost = parsed.host.toLowerCase();
     } catch (error) {
       if (error instanceof StudioError) throw error;
@@ -57,5 +74,34 @@ export function checkApiRequest(headers: Headers, port: number, token: string): 
   const site = headers.get("sec-fetch-site");
   if (site != null && site !== "same-origin" && site !== "none")
     forbidden("Cross-site requests are refused.");
+}
+
+/** Full /api guard in solo mode: Host, Origin, Sec-Fetch-Site and the launch token. */
+export function checkApiRequest(headers: Headers, port: number, token: string): void {
+  checkHost(headers, port);
+  checkOriginAndFetchSite(headers, false);
   if (!tokenMatches(token, headers.get(TOKEN_HEADER))) forbidden("Missing or wrong Studio token.");
+}
+
+/** Extracts a named cookie value from a Cookie header. */
+export function readCookie(headers: Headers, name: string): string | null {
+  const raw = headers.get("cookie");
+  if (!raw) return null;
+  for (const part of raw.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim() === name) {
+      return part.slice(eq + 1).trim() || null;
+    }
+  }
+  return null;
+}
+
+/** True when the request arrived over HTTPS (directly or via a reverse proxy / HTTPS Origin). */
+export function isHttpsRequest(reqUrl: string, headers: Headers): boolean {
+  if (reqUrl.startsWith("https://")) return true;
+  const proto = headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  if (proto === "https") return true;
+  if (headers.get("origin")?.startsWith("https://")) return true;
+  return false;
 }
