@@ -217,6 +217,7 @@ export function Timeline({
   onRestore,
   restoreBlocked,
   onView,
+  onCompare,
 }: {
   versions: Version[];
   hasMore: boolean;
@@ -228,6 +229,8 @@ export function Timeline({
   restoreBlocked?: string | null;
   /** US-27: opens the version's slides (left out when not given). */
   onView?: (version: Version) => void;
+  /** US-28: opens side-by-side compare against Now. */
+  onCompare?: (version: Version) => void;
 }) {
   if (!versions.length) return <p className="muted">No versions yet.</p>;
   return (
@@ -248,6 +251,16 @@ export function Timeline({
                 onClick={() => onView(version)}
               >
                 View slides
+              </button>
+            ) : null}
+            {onCompare ? (
+              <button
+                type="button"
+                className="history-restore"
+                aria-label={`Compare ${version.note} with Now`}
+                onClick={() => onCompare(version)}
+              >
+                Compare
               </button>
             ) : null}
             {onRestore ? (
@@ -405,12 +418,14 @@ export function HistoryPanel({
   blocked: editsBlocked = null,
   onRestored,
   onSlideRestored,
+  onCompare,
 }: {
   deckId: string;
   onClose: () => void;
   blocked?: string | null;
   onRestored?: (result: RestoreResponse) => void;
   onSlideRestored?: (result: SlideRestoreResponse) => void;
+  onCompare?: (from: string, to: string, versions: Version[]) => void;
 }) {
   const queryClient = useQueryClient();
   const versions = useInfiniteQuery({
@@ -704,6 +719,26 @@ export function HistoryPanel({
           onRestored={applySlideRestored}
         />
       ) : null}
+      {history?.state === "ready" && !viewing && onCompare ? (
+        <div className="history-compare-bar">
+          <button
+            type="button"
+            className="ghost small"
+            disabled={all.length === 0}
+            data-testid="history-compare-btn"
+            onClick={() => {
+              if (all[0]) onCompare(all[0].sha, "now", all);
+            }}
+          >
+            Compare versions
+          </button>
+          {all.length === 0 ? (
+            <small className="muted" data-testid="history-compare-empty">
+              Save at least one version to compare changes.
+            </small>
+          ) : null}
+        </div>
+      ) : null}
       {history?.state === "ready" && !viewing ? (
         <Timeline
           versions={all}
@@ -716,6 +751,7 @@ export function HistoryPanel({
             setPending(null);
             setViewing(version);
           }}
+          onCompare={onCompare ? (version) => onCompare(version.sha, "now", all) : undefined}
         />
       ) : null}
     </section>
