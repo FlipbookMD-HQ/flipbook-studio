@@ -9,6 +9,8 @@ import {
   isNavActive,
   shouldBlockNavigation,
 } from "../src/ui/screens/Shell.js";
+import { AccountMenu } from "../src/ui/screens/AccountMenu.js";
+import { ConflictDialog } from "../src/ui/screens/ConflictDialog.js";
 
 function renderShell(path: string, props: Omit<Parameters<typeof Shell>[0], "children"> = {}): string {
   return renderToStaticMarkup(
@@ -88,5 +90,48 @@ describe("Dirty-route guard & leave prompt", () => {
     expect(open).toContain("Unsaved changes");
     expect(open).toContain("Stay");
     expect(open).toContain("Leave page");
+  });
+});
+
+describe("AccountMenu & ConflictDialog (US-34)", () => {
+  it("hides AccountMenu in solo mode (no auth context)", () => {
+    const html = renderToStaticMarkup(createElement(AccountMenu));
+    expect(html).toBe("");
+  });
+
+  it("renders ConflictDialog with disk vs local text and Reload, Overwrite, and Cancel", () => {
+    const html = renderToStaticMarkup(
+      createElement(ConflictDialog, {
+        disk: {
+          draft: {
+            template: "default",
+            markdown: "# Disk version",
+            type: null,
+            notes: "",
+            title: null,
+            directives: {},
+          },
+          hash: "abc",
+        },
+        mine: {
+          template: "default",
+          markdown: "# Local version",
+          type: null,
+          notes: "",
+          title: null,
+          directives: {},
+        },
+        onOverwrite: () => {},
+        onReload: () => {},
+        onCancel: () => {},
+      }),
+    );
+    expect(html).toContain('data-testid="disk-version"');
+    expect(html).toContain("# Disk version");
+    expect(html).toContain('data-testid="local-version"');
+    expect(html).toContain("# Local version");
+    expect(html).toContain("Cancel");
+    expect(html).toContain("Reload (discard my changes)");
+    expect(html).toContain("Overwrite with mine");
   });
 });

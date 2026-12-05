@@ -263,7 +263,18 @@ describe("US-29 library kit git history", () => {
     await fs.unlink(path.join(library, "themes/sym.css"));
     await fs.symlink("target.css", path.join(library, "themes/sym2.css"));
     git(library, "add", "themes/sym2.css");
-    git(library, "commit", "-m", "sym", "--", "themes/sym2.css");
+    git(
+      library,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-m",
+      "sym",
+      "--",
+      "themes/sym2.css",
+    );
     const symSha = git(library, "rev-parse", "HEAD").trim();
 
     // Replace symlink with real file at HEAD so locate() sees a regular file

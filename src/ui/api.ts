@@ -76,6 +76,7 @@ import {
   AuthLoginResponseSchema,
   type AuthLoginRequest,
   type AuthLoginResponse,
+  type AuthMePatchRequest,
   type AuthSetupRequest,
   TeamUsersResponseSchema,
   TeamUserViewSchema,
@@ -394,6 +395,12 @@ export const logout = async (): Promise<void> => {
   await apiFetch("/api/auth/logout", z.undefined(), { method: "POST" });
   csrfToken = null;
 };
+
+export const updateAuthMe = (request: AuthMePatchRequest) =>
+  apiFetch("/api/auth/me", z.object({ user: TeamUserViewSchema }), {
+    method: "PATCH",
+    body: JSON.stringify(request),
+  });
 
 export const getTeamUsers = () => apiFetch("/api/team/users", TeamUsersResponseSchema);
 export const createTeamUser = (request: CreateTeamUserRequest) =>

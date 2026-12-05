@@ -75,8 +75,6 @@ class DeckHistory {
   redo: Step[] = [];
   /** Bytes already read, reused while a file's size, mtime and inode are unchanged. */
   cache = new Map<string, Cached>();
-  /** Serializes this deck's journaled writes, undos and redos. */
-  queue: Promise<unknown> = Promise.resolve();
 
   history(): History {
     return { undo: this.undo.at(-1)?.label ?? null, redo: this.redo.at(-1)?.label ?? null };
@@ -84,29 +82,36 @@ class DeckHistory {
 }
 
 export class DeckJournal {
-  private decks = new Map<string, DeckHistory>();
+  /** Per-(actorKey, deck) undo/redo stacks (US-34, D51). */
+  private entries = new Map<string, DeckHistory>();
+  /** Serializes all journaled writes, undos and redos on a given deck across all actors. */
+  private queues = new Map<string, Promise<unknown>>();
 
-  private entry(deck: DeckEntry): DeckHistory {
-    let entry = this.decks.get(deck.relative);
-    if (!entry) this.decks.set(deck.relative, (entry = new DeckHistory()));
+  private entry(deck: DeckEntry, actorKey = "solo"): DeckHistory {
+    const key = `${actorKey}\0${deck.relative}`;
+    let entry = this.entries.get(key);
+    if (!entry) this.entries.set(key, (entry = new DeckHistory()));
     return entry;
   }
 
-  history(deck: DeckEntry): History {
-    return this.entry(deck).history();
+  history(deck: DeckEntry, actorKey = "solo"): History {
+    return this.entry(deck, actorKey).history();
   }
 
   /** Runs `task` after every earlier journaled task on this deck has finished. */
   private serial<T>(deck: DeckEntry, task: () => Promise<T>): Promise<T> {
-    const entry = this.entry(deck);
-    const run = entry.queue.then(task, task);
-    entry.queue = run.catch(() => undefined);
+    const previous = this.queues.get(deck.relative) ?? Promise.resolve();
+    const run = previous.then(task, task);
+    this.queues.set(
+      deck.relative,
+      run.catch(() => undefined),
+    );
     return run;
   }
 
   /** The deck's files: a folder deck's tree, or a single file plus the shared `assets/` folder. */
-  async snapshot(deck: DeckEntry): Promise<Snapshot> {
-    const entry = this.entry(deck);
+  async snapshot(deck: DeckEntry, actorKey = "solo"): Promise<Snapshot> {
+    const entry = this.entry(deck, actorKey);
     const root = journalRoot(deck);
     const files: string[] = [];
     if (deck.kind === "folder") {
@@ -148,7 +153,7 @@ export class DeckJournal {
   }
 
   /** Records the files that differ between two snapshots as one step; clears redo. */
-  record(deck: DeckEntry, label: string, before: Snapshot, after: Snapshot): void {
+  record(deck: DeckEntry, label: string, before: Snapshot, after: Snapshot, actorKey = "solo"): void {
     const files: FileChange[] = [];
     for (const relative of new Set([...before.keys(), ...after.keys()])) {
       const a = before.get(relative) ?? null;
@@ -156,7 +161,7 @@ export class DeckJournal {
       if (!sameBytes(a, b)) files.push({ path: relative, before: a, after: b });
     }
     if (!files.length) return;
-    const entry = this.entry(deck);
+    const entry = this.entry(deck, actorKey);
     entry.redo = [];
     const step = { label, files: files.sort((x, y) => x.path.localeCompare(y.path)) };
     if (sizeOf(step) > MAX_JOURNAL_BYTES) {
@@ -173,29 +178,34 @@ export class DeckJournal {
    * Runs a deck write and records what it changed under `label` (computed from its result).
    * Changes are recorded even when the write throws part-way, so they can still be undone.
    */
-  journaled<T>(deck: DeckEntry, label: (result: T | undefined) => string, run: () => Promise<T>): Promise<T> {
+  journaled<T>(
+    deck: DeckEntry,
+    label: (result: T | undefined) => string,
+    run: () => Promise<T>,
+    actorKey = "solo",
+  ): Promise<T> {
     return this.serial(deck, async () => {
-      const before = await this.snapshot(deck);
+      const before = await this.snapshot(deck, actorKey);
       let result: T | undefined;
       try {
         result = await run();
         return result;
       } finally {
-        this.record(deck, label(result), before, await this.snapshot(deck));
+        this.record(deck, label(result), before, await this.snapshot(deck, actorKey), actorKey);
       }
     });
   }
 
-  undo(deck: DeckEntry): Promise<History> {
-    return this.serial(deck, () => this.move(deck, "undo"));
+  undo(deck: DeckEntry, actorKey = "solo"): Promise<History> {
+    return this.serial(deck, () => this.move(deck, "undo", actorKey));
   }
 
-  redo(deck: DeckEntry): Promise<History> {
-    return this.serial(deck, () => this.move(deck, "redo"));
+  redo(deck: DeckEntry, actorKey = "solo"): Promise<History> {
+    return this.serial(deck, () => this.move(deck, "redo", actorKey));
   }
 
-  private async move(deck: DeckEntry, direction: "undo" | "redo"): Promise<History> {
-    const entry = this.entry(deck);
+  private async move(deck: DeckEntry, direction: "undo" | "redo", actorKey: string): Promise<History> {
+    const entry = this.entry(deck, actorKey);
     const from = direction === "undo" ? entry.undo : entry.redo;
     const to = direction === "undo" ? entry.redo : entry.undo;
     const step = from.at(-1);
@@ -215,10 +225,11 @@ export class DeckJournal {
       if (hashOf(await current(file.path)) !== hashOf(expected)) changed.push(file.path);
     }
     if (changed.length) {
+      const origin = actorKey === "solo" ? "outside Studio" : "since your last edit";
       throw new StudioError(
         409,
         "UNDO_CONFLICT",
-        `${changed.join(", ")} changed outside Studio, so this can't be ${direction === "undo" ? "undone" : "redone"}.`,
+        `${changed.join(", ")} changed ${origin}, so this can't be ${direction === "undo" ? "undone" : "redone"}.`,
         { details: { files: changed } },
       );
     }
@@ -244,6 +255,7 @@ export class DeckJournal {
   apply<T>(
     deck: DeckEntry,
     plan: () => Promise<{ label: string; changes: FileChange[]; result: T }>,
+    actorKey = "solo",
   ): Promise<T> {
     return this.serial(deck, async () => {
       const { label, changes, result } = await plan();
@@ -254,18 +266,19 @@ export class DeckJournal {
         if (hashOf(current) !== hashOf(file.before)) changed.push(file.path);
       }
       if (changed.length) {
+        const origin = actorKey === "solo" ? "outside Studio" : "since your last edit";
         throw new StudioError(
           409,
           "UNDO_CONFLICT",
-          `${changed.join(", ")} changed outside Studio, so nothing was written.`,
+          `${changed.join(", ")} changed ${origin}, so nothing was written.`,
           { details: { files: changed } },
         );
       }
-      const before = await this.snapshot(deck);
+      const before = await this.snapshot(deck, actorKey);
       try {
         await writeChanges(root, changes);
       } finally {
-        this.record(deck, label, before, await this.snapshot(deck));
+        this.record(deck, label, before, await this.snapshot(deck, actorKey), actorKey);
       }
       return result;
     });

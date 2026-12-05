@@ -42,17 +42,28 @@ export function ConflictDialog({
   return (
     <dialog ref={dialog} className="dialog conflict" aria-labelledby="conflict-title" onCancel={onCancel}>
       <h2 id="conflict-title">Changed on disk</h2>
-      <p>This slide was changed outside Studio after you opened it. Choose what to keep.</p>
-      {disk ? (
-        <>
+      <p>
+        A newer change was saved on disk after you opened this slide. Compare the version on disk with your
+        local edits and choose what to keep.
+      </p>
+      <div className="conflict-compare">
+        <div>
           <h3>Version on disk</h3>
-          <pre className="disk-version" data-testid="disk-version">
-            {disk.draft.markdown || "(empty)"}
+          {disk ? (
+            <pre className="disk-version" data-testid="disk-version">
+              {disk.draft.markdown || "(empty)"}
+            </pre>
+          ) : (
+            <p className="hint">The slide is no longer on disk, so it can only be saved over.</p>
+          )}
+        </div>
+        <div>
+          <h3>Your local edits</h3>
+          <pre className="disk-version" data-testid="local-version">
+            {mine.markdown || "(empty)"}
           </pre>
-        </>
-      ) : (
-        <p className="hint">The slide is no longer on disk, so it can only be saved over.</p>
-      )}
+        </div>
+      </div>
       {copied === "copied" ? (
         <p className="hint" role="status">
           Your text is on the clipboard.
@@ -64,6 +75,9 @@ export function ConflictDialog({
         </p>
       ) : null}
       <div className="actions">
+        <button type="button" onClick={onCancel}>
+          Cancel
+        </button>
         <button type="button" onClick={copy}>
           Copy my text
         </button>

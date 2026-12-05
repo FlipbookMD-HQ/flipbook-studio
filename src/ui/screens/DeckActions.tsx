@@ -48,21 +48,43 @@ export function DeckActions({
 }) {
   const [presentError, setPresentError] = useState<ApiError | null>(null);
   const [announcerUrl, setAnnouncerUrl] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [exporting, setExporting] = useState(false);
   const info = useQuery({ queryKey: ["exports", deckId], queryFn: () => getExports(deckId) });
   const running = info.data?.job?.state === "running" ? info.data.job : null;
 
-  const present = async () => {
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
+  const present = async (mode: "both" | "audience" | "announcer", targetSlideIndex: number) => {
     setPresentError(null);
-    const player = blankTab();
-    const announcer = blankTab();
+    const player = mode === "both" || mode === "audience" ? blankTab() : null;
+    const announcer = mode === "both" || mode === "announcer" ? blankTab() : null;
     try {
-      const urls = await presentDeck(deckId, slideIndex);
-      if (player) player.location.href = urls.url;
-      else window.open(urls.url, "_blank", "noopener");
-      if (announcer) announcer.location.href = urls.announcerUrl;
-      // A browser that blocks the second tab gets a link instead.
-      setAnnouncerUrl(announcer ? null : urls.announcerUrl);
+      const urls = await presentDeck(deckId, targetSlideIndex);
+      if (mode === "both" || mode === "audience") {
+        if (player) player.location.href = urls.url;
+        else window.open(urls.url, "_blank", "noopener");
+      }
+      if (mode === "both" || mode === "announcer") {
+        if (announcer) announcer.location.href = urls.announcerUrl;
+        // A browser that blocks the second tab gets a link instead.
+        setAnnouncerUrl(announcer ? null : urls.announcerUrl);
+      }
     } catch (error) {
       player?.close();
       announcer?.close();
@@ -79,9 +101,56 @@ export function DeckActions({
         onRestored={onRestored}
         onSlideRestored={onSlideRestored}
       />
-      <button type="button" onClick={present} disabled={disabled}>
-        Present
-      </button>
+      <div className="present-split" ref={menuRef}>
+        <button type="button" onClick={() => void present("both", slideIndex)} disabled={disabled}>
+          Present
+        </button>
+        <button
+          type="button"
+          className="present-menu-toggle"
+          aria-label="Launch options"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          disabled={disabled}
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          ▾
+        </button>
+        {menuOpen ? (
+          <div className="popover present-menu" role="menu" aria-label="Launch options">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                void present("audience", slideIndex);
+              }}
+            >
+              Present from current slide
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                void present("audience", 0);
+              }}
+            >
+              Present from start
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                void present("announcer", slideIndex);
+              }}
+            >
+              Presenter view
+            </button>
+          </div>
+        ) : null}
+      </div>
       <button type="button" className="primary" onClick={() => setExporting(true)} disabled={disabled}>
         {running ? `Exporting ${running.progress.done}/${running.progress.total}…` : "Export…"}
       </button>

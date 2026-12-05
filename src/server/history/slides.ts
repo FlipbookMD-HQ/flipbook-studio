@@ -341,60 +341,64 @@ export class VersionSlides {
    * single-file deck by position. A slide that's gone goes back at min(oldIndex, slideCount). No
    * DECK_DIRTY check: only this slide, the manifest entry it needs and its missing images change.
    */
-  restore(deck: DeckEntry, sha: string, slideId: string): Promise<SlideRestoreResult> {
+  restore(deck: DeckEntry, sha: string, slideId: string, actorKey = "solo"): Promise<SlideRestoreResult> {
     checkSha(sha);
-    return this.deps.journal.apply(deck, async () => {
-      const copy = await this.deps.copies.copy(deck, sha);
-      const presentation = await loadCopy(copy);
-      const index = slideIndex(deck, presentation, slideId);
-      const slide = presentation.slides[index]!;
-      const images = await planImages(deck, copy, presentation, index);
-      const rewrite = (text: string) =>
-        [...images.renames].reduce((out, [from, to]) => rewriteImage(out, from, to), text);
-      const root = journalRoot(deck);
-      const changes: FileChange[] = [...images.changes];
-      let restoredId: string;
+    return this.deps.journal.apply(
+      deck,
+      async () => {
+        const copy = await this.deps.copies.copy(deck, sha);
+        const presentation = await loadCopy(copy);
+        const index = slideIndex(deck, presentation, slideId);
+        const slide = presentation.slides[index]!;
+        const images = await planImages(deck, copy, presentation, index);
+        const rewrite = (text: string) =>
+          [...images.renames].reduce((out, [from, to]) => rewriteImage(out, from, to), text);
+        const root = journalRoot(deck);
+        const changes: FileChange[] = [...images.changes];
+        let restoredId: string;
 
-      if (deck.kind === "folder") {
-        const source = slide.source;
-        checkSource(deck, source);
-        const versionBytes = await fs.readFile(path.join(copy.root, source));
-        const after = images.renames.size
-          ? Buffer.from(rewrite(versionBytes.toString("utf8")), "utf8")
-          : versionBytes;
-        const before = await readOrNull(path.join(root, source));
-        if (!before || !before.equals(after)) changes.push({ path: source, before, after });
-        const manifest = await fs.readFile(path.join(root, "presentation.yml"));
-        const sources = manifestSources(manifest.toString("utf8"));
-        if (!sources.includes(source)) {
-          const at = Math.min(index, sources.length);
-          const text = insertManifestEntry(manifest.toString("utf8"), source, at);
-          changes.push({ path: "presentation.yml", before: manifest, after: Buffer.from(text, "utf8") });
+        if (deck.kind === "folder") {
+          const source = slide.source;
+          checkSource(deck, source);
+          const versionBytes = await fs.readFile(path.join(copy.root, source));
+          const after = images.renames.size
+            ? Buffer.from(rewrite(versionBytes.toString("utf8")), "utf8")
+            : versionBytes;
+          const before = await readOrNull(path.join(root, source));
+          if (!before || !before.equals(after)) changes.push({ path: source, before, after });
+          const manifest = await fs.readFile(path.join(root, "presentation.yml"));
+          const sources = manifestSources(manifest.toString("utf8"));
+          if (!sources.includes(source)) {
+            const at = Math.min(index, sources.length);
+            const text = insertManifestEntry(manifest.toString("utf8"), source, at);
+            changes.push({ path: "presentation.yml", before: manifest, after: Buffer.from(text, "utf8") });
+          }
+          restoredId = source;
+        } else {
+          const name = path.basename(deck.absolute);
+          const core = chunkLayout(await fs.readFile(copy.deckPath, "utf8")).cores[index];
+          if (core === undefined)
+            throw new StudioError(404, "SLIDE_NOT_FOUND", "No slide with that ID in this version.", {
+              path: slideId,
+            });
+          const before = await fs.readFile(deck.absolute);
+          const placed = placeChunk(before.toString("utf8"), index, rewrite(core));
+          const after = Buffer.from(placed.text, "utf8");
+          if (!before.equals(after)) changes.push({ path: name, before, after });
+          restoredId = `#${placed.index}`;
         }
-        restoredId = source;
-      } else {
-        const name = path.basename(deck.absolute);
-        const core = chunkLayout(await fs.readFile(copy.deckPath, "utf8")).cores[index];
-        if (core === undefined)
-          throw new StudioError(404, "SLIDE_NOT_FOUND", "No slide with that ID in this version.", {
-            path: slideId,
-          });
-        const before = await fs.readFile(deck.absolute);
-        const placed = placeChunk(before.toString("utf8"), index, rewrite(core));
-        const after = Buffer.from(placed.text, "utf8");
-        if (!before.equals(after)) changes.push({ path: name, before, after });
-        restoredId = `#${placed.index}`;
-      }
 
-      return {
-        label: `Restore slide "${slide.title || "Untitled"}"`,
-        changes,
-        result: {
-          slideId: restoredId,
-          restoredAssets: images.restoredAssets,
-          skippedAssets: images.skippedAssets,
-        },
-      };
-    });
+        return {
+          label: `Restore slide "${slide.title || "Untitled"}"`,
+          changes,
+          result: {
+            slideId: restoredId,
+            restoredAssets: images.restoredAssets,
+            skippedAssets: images.skippedAssets,
+          },
+        };
+      },
+      actorKey,
+    );
   }
 }

@@ -553,6 +553,9 @@ export class DeckHistoryService {
   }
 }
 
+/** Re-exported alias for teammate git author resolution (D51). */
+export const resolveGitAuthorConfig = resolveAuthorConfig;
+
 async function deckTitle(deck: DeckEntry): Promise<string> {
   try {
     const { presentation } = await loadPresentation(deck.absolute, { blueprint: "evaluate" });
