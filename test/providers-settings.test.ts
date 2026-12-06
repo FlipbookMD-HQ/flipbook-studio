@@ -263,4 +263,45 @@ describe("fixed base URLs", () => {
     });
     expect((await response.json()).baseUrl).toBe("http://127.0.0.1:9/v1");
   });
+
+  it("supports xAI (Grok) with fixed https://api.x.ai/v1 and FLIPBOOK_STUDIO_XAI_URL seam", async () => {
+    const savedXai = process.env.FLIPBOOK_STUDIO_XAI_URL;
+    try {
+      delete process.env.FLIPBOOK_STUDIO_XAI_URL;
+      const instance = await app();
+      const created = await send(instance, "POST", "/api/providers", {
+        kind: "xai",
+        apiKey: "xai-test-1234567890",
+      });
+      expect(created.status).toBe(201);
+      const body = await created.json();
+      expect(body.id).toBe("xai-grok");
+      expect(body.label).toBe("xAI (Grok)");
+      expect(body.baseUrl).toBe("https://api.x.ai/v1");
+
+      const dup = await send(instance, "POST", "/api/providers", {
+        kind: "xai",
+        apiKey: "xai-test-1234567890",
+      });
+      expect(dup.status).toBe(409);
+
+      const withUrl = await send(instance, "POST", "/api/providers", {
+        kind: "xai",
+        baseUrl: "https://evil.example/v1",
+        apiKey: "xai-test-1234567890",
+      });
+      expect(withUrl.status).toBe(422);
+
+      process.env.FLIPBOOK_STUDIO_XAI_URL = "http://127.0.0.1:9/v1";
+      await send(instance, "DELETE", `/api/providers/${body.id}`);
+      const overridden = await send(instance, "POST", "/api/providers", {
+        kind: "xai",
+        apiKey: "xai-test-1234567890",
+      });
+      expect((await overridden.json()).baseUrl).toBe("http://127.0.0.1:9/v1");
+    } finally {
+      if (savedXai === undefined) delete process.env.FLIPBOOK_STUDIO_XAI_URL;
+      else process.env.FLIPBOOK_STUDIO_XAI_URL = savedXai;
+    }
+  });
 });

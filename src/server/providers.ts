@@ -19,6 +19,7 @@ const RESERVED_IDS = new Set(["local"]);
 export function defaultProviderLabel(kind: ProviderKind, baseUrl: string): string {
   if (kind === "anthropic") return "Anthropic";
   if (kind === "openai") return "OpenAI";
+  if (kind === "xai") return "xAI (Grok)";
   const host = new URL(baseUrl).hostname.replace(/^\[|\]$/g, "");
   if (/^[\d.]+$/.test(host) || host.includes(":")) return host;
   // api.together.xyz → together, openrouter.ai → openrouter, localhost → localhost.

@@ -57,6 +57,7 @@ describe("AddProviderForm", () => {
     expect(keys[0]).not.toMatch(/value="[^"]+"/);
     expect(html).toContain("Anthropic (Claude)");
     expect(html).toContain("OpenAI");
+    expect(html).toContain("xAI (Grok)");
     expect(html).toContain("Other (OpenAI-compatible)");
     // Anthropic is chosen first: no base URL field.
     expect(html).not.toContain("Base URL");
@@ -64,8 +65,8 @@ describe("AddProviderForm", () => {
   });
 
   it("offers each fixed kind once, and Other any number of times", () => {
-    expect(addableKinds([])).toEqual(["anthropic", "openai", "openai-compatible"]);
-    expect(addableKinds([claude, router])).toEqual(["openai", "openai-compatible"]);
+    expect(addableKinds([])).toEqual(["anthropic", "openai", "xai", "openai-compatible"]);
+    expect(addableKinds([claude, router])).toEqual(["openai", "xai", "openai-compatible"]);
     const html = renderToStaticMarkup(
       createElement(AddProviderForm, { providers: [claude], onAdded: noop, onCancel: noop }),
     );
@@ -76,8 +77,15 @@ describe("AddProviderForm", () => {
 
   it("shows the base URL field when Other is the only kind left", () => {
     const openai: ProviderView = { ...claude, id: "openai", kind: "openai", label: "OpenAI" };
+    const xai: ProviderView = {
+      ...claude,
+      id: "xai-grok",
+      kind: "xai",
+      label: "xAI (Grok)",
+      baseUrl: "https://api.x.ai/v1",
+    };
     const html = renderToStaticMarkup(
-      createElement(AddProviderForm, { providers: [claude, openai], onAdded: noop, onCancel: noop }),
+      createElement(AddProviderForm, { providers: [claude, openai, xai], onAdded: noop, onCancel: noop }),
     );
     expect(html).toContain("Base URL");
   });

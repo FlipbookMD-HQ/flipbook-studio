@@ -21,15 +21,20 @@ export function providerFor(target: LlmTarget | LlmConfig, timeoutMs?: number): 
 export const PROVIDER_BASE_URLS = {
   anthropic: "https://api.anthropic.com/v1",
   openai: "https://api.openai.com/v1",
+  xai: "https://api.x.ai/v1",
 } as const;
 
-/** Test seams: point a fixed-URL kind at a fake server (`FLIPBOOK_STUDIO_ANTHROPIC_URL`, `…_OPENAI_URL`). */
+/** Test seams: point a fixed-URL kind at a fake server (`FLIPBOOK_STUDIO_ANTHROPIC_URL`, `…_OPENAI_URL`, `…_XAI_URL`). */
 const URL_OVERRIDES = {
   anthropic: "FLIPBOOK_STUDIO_ANTHROPIC_URL",
   openai: "FLIPBOOK_STUDIO_OPENAI_URL",
+  xai: "FLIPBOOK_STUDIO_XAI_URL",
 } as const;
 
 /** The base URL of a fixed-URL provider kind. */
-export function fixedBaseUrl(kind: "anthropic" | "openai", env: NodeJS.ProcessEnv = process.env): string {
+export function fixedBaseUrl(
+  kind: "anthropic" | "openai" | "xai",
+  env: NodeJS.ProcessEnv = process.env,
+): string {
   return env[URL_OVERRIDES[kind]]?.trim() || PROVIDER_BASE_URLS[kind];
 }
