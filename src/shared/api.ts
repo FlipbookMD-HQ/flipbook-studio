@@ -518,13 +518,14 @@ export const LlmSettingsSchema = z.object({
 });
 export type LlmSettings = z.infer<typeof LlmSettingsSchema>;
 // US-21 (D32, D34): paid providers, kept beside the local connection.
-export const PROVIDER_KINDS = ["anthropic", "openai", "openai-compatible"] as const;
+export const PROVIDER_KINDS = ["anthropic", "openai", "xai", "openai-compatible"] as const;
 export const ProviderKindSchema = z.enum(PROVIDER_KINDS);
 export type ProviderKind = z.infer<typeof ProviderKindSchema>;
 /** How each kind is named in Settings → Providers. */
 export const PROVIDER_KIND_LABELS: Record<ProviderKind, string> = {
   anthropic: "Anthropic (Claude)",
   openai: "OpenAI",
+  xai: "xAI (Grok)",
   "openai-compatible": "Other (OpenAI-compatible)",
 };
 /** localhost, 127.0.0.0/8 or ::1 (a URL hostname, with or without IPv6 brackets). */
