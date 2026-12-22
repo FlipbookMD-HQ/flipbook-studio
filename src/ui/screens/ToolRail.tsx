@@ -62,22 +62,53 @@ function ToolIcon({ id }: { id: StudioToolId }) {
   }
 }
 
+/** Notion-style double-chevron collapse icon. */
+function CollapseChevronsIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.7">
+      <path d="M9.5 3.5L5 8l4.5 4.5M13 3.5L8.5 8 13 12.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 /** Canva-style left icon rail for DeckStudioScreen contextual drawers. */
 export function ToolRail({
   active,
   violationCount,
   readOnly,
+  collapsed = false,
+  onToggleCollapse,
   onSelect,
 }: {
   active: StudioToolId | null;
   violationCount: number;
   readOnly?: boolean;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
   onSelect: (id: StudioToolId) => void;
 }) {
   const tools = readOnly ? STUDIO_TOOLS.filter((t) => t.id === "violations") : STUDIO_TOOLS;
   if (tools.length === 0) return null;
   return (
-    <aside className="tool-rail" aria-label="Deck tools" data-testid="tool-rail">
+    <aside
+      className={collapsed ? "tool-rail collapsed" : "tool-rail"}
+      aria-label="Deck tools"
+      aria-hidden={collapsed || undefined}
+      data-testid="tool-rail"
+    >
+      {onToggleCollapse ? (
+        <button
+          type="button"
+          className="notion-collapse-btn tool-rail-collapse"
+          aria-label="Collapse tools sidebar"
+          aria-expanded={!collapsed}
+          title="Collapse tools"
+          data-testid="collapse-tool-rail"
+          onClick={onToggleCollapse}
+        >
+          <CollapseChevronsIcon />
+        </button>
+      ) : null}
       {tools.map((tool) => {
         const pressed = active === tool.id;
         return (

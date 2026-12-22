@@ -98,6 +98,8 @@ export function DeckStudioScreen() {
 
   // Stage & studio shell state (kept alive across slide and tool switches).
   const [activeTool, setActiveTool] = useState<StudioToolId | null>(() => (isViewer ? null : "write"));
+  const [toolRailCollapsed, setToolRailCollapsed] = useState(false);
+  const [slidesCollapsed, setSlidesCollapsed] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const [compare, setCompare] = useState<{ from: string; to: string; versions: Version[] } | null>(null);
   const [zoom, setZoom] = useState<ZoomMode>("fit");
@@ -248,9 +250,19 @@ export function DeckStudioScreen() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  if (deck.isPending) return <Shell wide>Loading deck…</Shell>;
+  if (deck.isPending)
+    return (
+      <Shell wide hideRail>
+        Loading deck…
+      </Shell>
+    );
   if (deck.isError) return <DeckLoadError deckId={id} error={asApiError(deck.error)} />;
-  if (!slide || !draft) return <Shell wide>Loading slide…</Shell>;
+  if (!slide || !draft)
+    return (
+      <Shell wide hideRail>
+        Loading slide…
+      </Shell>
+    );
 
   const data = deck.data;
   const violations = dirty && liveViolations ? liveViolations : data.violations;
@@ -345,6 +357,7 @@ export function DeckStudioScreen() {
   return (
     <Shell
       wide
+      hideRail
       crumb={
         <>
           <Link to="/">{data.path}</Link> · <h1 className="studio-deck-title">{data.title}</h1> · slide{" "}
@@ -451,6 +464,8 @@ export function DeckStudioScreen() {
             active={isViewer && activeTool !== "violations" ? null : activeTool}
             violationCount={data.hasBlueprint ? violations.length : 0}
             readOnly={isViewer}
+            collapsed={toolRailCollapsed}
+            onToggleCollapse={() => setToolRailCollapsed(true)}
             onSelect={(toolId) => setActiveTool((current) => (current === toolId ? null : toolId))}
           />
 
@@ -737,6 +752,8 @@ export function DeckStudioScreen() {
             currentId={slideId}
             locked={dirty || saving}
             readOnly={isViewer}
+            collapsed={slidesCollapsed}
+            onToggleCollapse={() => setSlidesCollapsed(true)}
             onSelect={(targetId) => {
               if (targetId !== slideId) loadedFor.current = null;
             }}
@@ -751,6 +768,62 @@ export function DeckStudioScreen() {
           />
 
           <div className="studio-center">
+            {toolRailCollapsed || slidesCollapsed ? (
+              <div className="notion-expand-bar" data-testid="notion-expand-bar">
+                {toolRailCollapsed ? (
+                  <button
+                    type="button"
+                    className="notion-expand-btn"
+                    aria-label="Expand tools sidebar"
+                    title="Expand tools"
+                    data-testid="expand-tool-rail"
+                    onClick={() => setToolRailCollapsed(false)}
+                  >
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="13"
+                      height="13"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                    >
+                      <path
+                        d="M3 3.5L7.5 8 3 12.5M6.5 3.5L11 8l-4.5 4.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span>Tools</span>
+                  </button>
+                ) : null}
+                {slidesCollapsed ? (
+                  <button
+                    type="button"
+                    className="notion-expand-btn"
+                    aria-label="Expand slides panel"
+                    title="Expand slides"
+                    data-testid="expand-slides-panel"
+                    onClick={() => setSlidesCollapsed(false)}
+                  >
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="13"
+                      height="13"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                    >
+                      <path
+                        d="M3 3.5L7.5 8 3 12.5M6.5 3.5L11 8l-4.5 4.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span>Slides ({data.slides.length})</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             {compare ? (
               <VersionCompareStage
                 deckId={data.id}
