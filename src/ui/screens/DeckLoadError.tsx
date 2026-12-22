@@ -10,7 +10,7 @@ import { UndoControls } from "./UndoControls";
 export function DeckLoadError({ deckId, error }: { deckId: string; error: ApiError }) {
   const recoverable = error.code === "DECK_LOAD_FAILED";
   return (
-    <Shell actions={recoverable ? <UndoControls deckId={deckId} /> : undefined}>
+    <Shell hideRail actions={recoverable ? <UndoControls deckId={deckId} /> : undefined}>
       <ErrorNotice error={error} />
       {recoverable ? (
         <p className="hint" data-testid="deck-load-undo-hint">

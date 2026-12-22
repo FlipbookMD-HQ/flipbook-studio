@@ -18,6 +18,7 @@ import { LoginScreen } from "./screens/LoginScreen";
 import { AuthGate } from "./auth";
 import { registerStudioWorker } from "./pwa";
 import "./styles.css";
+import "./express-theme.css";
 
 registerStudioWorker();
 

@@ -54,6 +54,8 @@ export function SlideFilmstrip({
   currentId,
   locked,
   readOnly = false,
+  collapsed = false,
+  onToggleCollapse,
   onSelect,
   onBlockedSwitch,
   onChanged,
@@ -63,6 +65,8 @@ export function SlideFilmstrip({
   currentId: string;
   locked: boolean;
   readOnly?: boolean;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
   onSelect: (slideId: string) => void;
   onBlockedSwitch?: () => void;
   onChanged: (slideId: string) => void;
@@ -137,9 +141,40 @@ export function SlideFilmstrip({
 
   const last = deck.slides.length <= 1;
   return (
-    <nav className="slide-filmstrip" aria-label="Slides" data-testid="slide-filmstrip">
+    <nav
+      className={collapsed ? "slide-filmstrip collapsed" : "slide-filmstrip"}
+      aria-label="Slides"
+      aria-hidden={collapsed || undefined}
+      data-testid="slide-filmstrip"
+    >
       <div className="filmstrip-head">
-        <span className="mono">SLIDES ({deck.slides.length})</span>
+        <span>SLIDES ({deck.slides.length})</span>
+        {onToggleCollapse ? (
+          <button
+            type="button"
+            className="notion-collapse-btn"
+            aria-label="Collapse slides panel"
+            aria-expanded={!collapsed}
+            title="Collapse slides"
+            data-testid="collapse-slides-panel"
+            onClick={onToggleCollapse}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+            >
+              <path
+                d="M9.5 3.5L5 8l4.5 4.5M13 3.5L8.5 8 13 12.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        ) : null}
       </div>
       <div className="filmstrip-scroll">
         <DndContext

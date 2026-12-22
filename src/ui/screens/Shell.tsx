@@ -145,6 +145,7 @@ export function Shell({
   actions,
   account,
   wide,
+  hideRail,
   dirty,
 }: {
   children: ReactNode;
@@ -156,6 +157,8 @@ export function Shell({
   status?: ReactNode;
   /** Use the full window width (editor screens). */
   wide?: boolean;
+  /** Hide the primary workspace rail (used on /decks/ studio pages). */
+  hideRail?: boolean;
   /** Optional dirty-route guard for screens delegating leave prompts to Shell. */
   dirty?: boolean;
 }) {
@@ -170,18 +173,22 @@ export function Shell({
         <div className="topbar-left">
           <Link to="/" className="brand" aria-label="Flipbook Studio home">
             <span className="brand-mark" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="18" height="18">
-                <rect
-                  x="3"
-                  y="4"
-                  width="18"
-                  height="16"
-                  rx="3"
-                  fill="none"
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+                <path
+                  d="M6.5 18V8.2C6.5 6.8 7.4 6 8.9 6H15.5"
                   stroke="currentColor"
-                  strokeWidth="2.1"
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                 />
-                <path d="M10 9l5 3-5 3z" fill="currentColor" />
+                <path d="M6.5 12H12.2" stroke="currentColor" strokeWidth="2.7" strokeLinecap="round" />
+                <path
+                  d="M13.6 13.4L18.2 15.9L13.6 18.4Z"
+                  fill="currentColor"
+                  stroke="currentColor"
+                  strokeWidth="1.2"
+                  strokeLinejoin="round"
+                />
               </svg>
             </span>
             <span className="brand-wordmark">
@@ -205,44 +212,46 @@ export function Shell({
           </div>
         </div>
       </header>
-      <div className="canva-frame">
-        <aside className="canva-rail" aria-label="Studio sidebar">
-          <nav className="canva-rail-nav" aria-label="Primary navigation">
-            {topNav.map((item) => {
-              const active = isNavActive(item, pathname);
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.to === "/"}
-                  aria-current={active ? "page" : undefined}
-                  className={() => (active ? "rail-item active" : "rail-item")}
-                >
-                  <span className="rail-icon" aria-hidden="true">
-                    <RailIcon kind={item.icon} />
-                  </span>
-                  <span className="rail-label">{item.label}</span>
-                </NavLink>
-              );
-            })}
-            <div className="rail-spacer" />
-            {(() => {
-              const active = isNavActive(settingsNav, pathname);
-              return (
-                <NavLink
-                  to={settingsNav.to}
-                  aria-current={active ? "page" : undefined}
-                  className={() => (active ? "rail-item active" : "rail-item")}
-                >
-                  <span className="rail-icon" aria-hidden="true">
-                    <RailIcon kind={settingsNav.icon} />
-                  </span>
-                  <span className="rail-label">{settingsNav.label}</span>
-                </NavLink>
-              );
-            })()}
-          </nav>
-        </aside>
+      <div className={hideRail ? "canva-frame no-rail" : "canva-frame"}>
+        {hideRail ? null : (
+          <aside className="canva-rail" aria-label="Studio sidebar">
+            <nav className="canva-rail-nav" aria-label="Primary navigation">
+              {topNav.map((item) => {
+                const active = isNavActive(item, pathname);
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.to === "/"}
+                    aria-current={active ? "page" : undefined}
+                    className={() => (active ? "rail-item active" : "rail-item")}
+                  >
+                    <span className="rail-icon" aria-hidden="true">
+                      <RailIcon kind={item.icon} />
+                    </span>
+                    <span className="rail-label">{item.label}</span>
+                  </NavLink>
+                );
+              })}
+              <div className="rail-spacer" />
+              {(() => {
+                const active = isNavActive(settingsNav, pathname);
+                return (
+                  <NavLink
+                    to={settingsNav.to}
+                    aria-current={active ? "page" : undefined}
+                    className={() => (active ? "rail-item active" : "rail-item")}
+                  >
+                    <span className="rail-icon" aria-hidden="true">
+                      <RailIcon kind={settingsNav.icon} />
+                    </span>
+                    <span className="rail-label">{settingsNav.label}</span>
+                  </NavLink>
+                );
+              })()}
+            </nav>
+          </aside>
+        )}
         <main className={wide ? "content wide" : "content"}>{children}</main>
       </div>
       {dirty ? <ShellDirtyGuard dirty={dirty} /> : null}
