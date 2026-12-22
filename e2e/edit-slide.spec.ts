@@ -98,12 +98,12 @@ test("a script in a slide never runs in the preview", async ({ page }) => {
 test("leaving with unsaved changes asks first", async ({ page }) => {
   await openSlide(page, "08-checklist.md");
   await typeAtEnd(page, "\n\nNot saved yet.");
-  await page.getByRole("link", { name: "Decks", exact: true }).click();
+  await page.getByRole("link", { name: "Flipbook Studio home" }).click();
   const dialog = page.getByRole("dialog", { name: "Leave without saving?" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Stay" }).click();
   await expect(page).toHaveURL(slideUrl("08-checklist.md"));
-  await page.getByRole("link", { name: "Decks", exact: true }).click();
+  await page.getByRole("link", { name: "Flipbook Studio home" }).click();
   await page
     .getByRole("dialog", { name: "Leave without saving?" })
     .getByRole("button", { name: "Leave and discard" })
