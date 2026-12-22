@@ -100,6 +100,9 @@ export function SettingsScreen() {
   const [test, setTest] = useState<{ result?: LlmTestResponse; error?: ApiError; running?: boolean }>({});
   const [saveError, setSaveError] = useState<ApiError | null>(null);
   const [saved, setSaved] = useState(false);
+  const [activeNav, setActiveNav] = useState<"provider" | "routing" | "bounds" | "diagnostics" | "providers">(
+    "provider",
+  );
 
   // US-24: list each provider's chat models for the task pickers (again when providers change).
   const adminProviders =
@@ -315,24 +318,36 @@ export function SettingsScreen() {
       ) : (
         <div className="settings-layout">
           <nav className="settings-nav" aria-label="Preferences">
-            <p className="eyebrow mono">Preferences</p>
-            <a href="#provider" className="active">
-              Local AI &amp; engine <i className="dot" aria-hidden="true" />
-            </a>
-            <a href="#routing">Task routing</a>
-            <a href="#bounds">Sampling &amp; repair</a>
-            <a href="#diagnostics">Diagnostics</a>
-            <a href="#providers">Providers</a>
-            <div className="engine-card mono small">
+            <p className="eyebrow">Preferences</p>
+            {(
+              [
+                ["provider", "Local AI & engine"],
+                ["routing", "Task routing"],
+                ["bounds", "Sampling & repair"],
+                ["diagnostics", "Diagnostics"],
+                ["providers", "Providers"],
+              ] as const
+            ).map(([sectionId, label]) => (
+              <a
+                key={sectionId}
+                href={`#${sectionId}`}
+                className={activeNav === sectionId ? "active" : undefined}
+                onClick={() => setActiveNav(sectionId)}
+              >
+                {label}
+                {sectionId === "provider" ? <i className="dot" aria-hidden="true" /> : null}
+              </a>
+            ))}
+            <div className="engine-card small">
               <span>
                 <i className={adminSettings.llm ? "dot" : "dot danger"} aria-hidden="true" />{" "}
-                {adminSettings.llm ? "Engine configured" : "Not configured"}
+                {adminSettings.llm ? "Engine ready" : "Not configured"}
               </span>
-              {adminSettings.llm ? <span className="muted">{model || "no model"}</span> : null}
+              {adminSettings.llm ? <span className="muted mono">{model || "no model"}</span> : null}
             </div>
           </nav>
           <section className="settings" aria-labelledby="llm-title">
-            <header className="settings-head">
+            <header className="canva-page-head settings-head">
               <div>
                 <h1 id="llm-title">
                   Local AI &amp; inference engine{" "}
@@ -343,20 +358,12 @@ export function SettingsScreen() {
                   )}
                 </h1>
                 <p className="muted">
-                  AI features use an OpenAI-compatible server on your machine, such as Ollama or LM Studio.
-                  Settings are stored outside your decks.
+                  {host
+                    ? "Connected to a remote OpenAI-compatible endpoint. Settings are stored outside your decks."
+                    : "Private by default — loopback URLs keep rewriting, generation, and chat on this machine."}
                 </p>
               </div>
             </header>
-            {host ? null : (
-              <div className="privacy-card">
-                <strong>Private by default</strong>
-                <p className="muted">
-                  With a loopback base URL, rewriting, generation and chat stay on this machine. No deck
-                  content leaves it.
-                </p>
-              </div>
-            )}
             {saveError ? <ErrorNotice error={saveError} /> : null}
             {saved ? (
               <p className="ok" role="status">
@@ -364,7 +371,7 @@ export function SettingsScreen() {
               </p>
             ) : null}
             <div className="settings-card" id="provider">
-              <h2 className="card-title">1. Inference provider</h2>
+              <h2 className="card-title">Inference provider</h2>
               <fieldset className="choices segmented-radios">
                 <legend>Server</legend>
                 {PRESETS.map((item) => (
@@ -452,13 +459,12 @@ export function SettingsScreen() {
               </label>
             </div>
             <div className="settings-card" id="routing">
-              <h2 className="card-title">2. Task routing</h2>
+              <h2 className="card-title">Task routing</h2>
               <fieldset className="task-models" data-testid="task-models">
                 <legend>Model for each task</legend>
                 <p className="muted">
-                  Use a small model for quick edits and a larger one for whole decks. &ldquo;Same as
-                  default&rdquo; is the local model above. A provider&apos;s model sends that task&apos;s
-                  content to the provider; nothing falls back to another one.
+                  Pick a specific model per task, or leave &ldquo;Same as default&rdquo; to use the local
+                  model above.
                 </p>
                 {AI_TASKS.map((task) => (
                   <TaskModelPicker
@@ -475,7 +481,7 @@ export function SettingsScreen() {
               </fieldset>
             </div>
             <div className="settings-card" id="bounds">
-              <h2 className="card-title">3. Sampling &amp; repair bounds</h2>
+              <h2 className="card-title">Sampling &amp; repair bounds</h2>
               <div className="bounds">
                 <RangeField
                   label="Temperature"
@@ -507,7 +513,7 @@ export function SettingsScreen() {
               </div>
             </div>
             <div className="settings-card" id="diagnostics">
-              <h2 className="card-title">4. Diagnostics</h2>
+              <h2 className="card-title">Diagnostics</h2>
               <div className="kit-row">
                 <button
                   type="button"

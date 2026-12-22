@@ -1,0 +1,734 @@
+/* ==========================================================================
+   Adobe Express–inspired Spectrum Studio Theme
+   Applies cohesive Spectrum dark surfaces, pill controls, studio dot-grid
+   artboard mat, and Express gradients across every Flipbook Studio screen.
+   ========================================================================== */
+
+/* 1. Global Controls, Inputs, Buttons & Badges */
+button,
+input,
+select,
+textarea {
+  font-family: var(--sans);
+}
+
+code,
+pre,
+.mono,
+.cm-editor,
+.cm-content {
+  font-family: var(--mono);
+}
+
+button {
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.12s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.15s ease;
+}
+
+button:not(.primary):not(.link):not(.tool-rail-btn):not(.zoom-btn):not(.rail-item) {
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text);
+}
+
+button:not(.primary):not(.link):not(.tool-rail-btn):not(.zoom-btn):not(.rail-item):hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+button.primary,
+a.button.primary {
+  background: var(--express-blue);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-pill);
+  font-family: var(--sans);
+  font-weight: 600;
+  padding: 0.52rem 1.15rem;
+  box-shadow: 0 2px 10px rgba(20, 115, 230, 0.28);
+}
+
+button.primary:hover:not(:disabled),
+a.button.primary:hover {
+  background: var(--express-blue-hover);
+  box-shadow: 0 4px 16px rgba(20, 115, 230, 0.4);
+  transform: translateY(-1px);
+}
+
+button.ghost,
+button.small.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+button.ghost:hover:not(:disabled),
+button.small.ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: var(--border-subtle);
+}
+
+button.ghost.active,
+button.small.ghost.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: rgba(143, 155, 255, 0.32);
+}
+
+button.danger {
+  background: rgba(253, 164, 175, 0.12);
+  border: 1px solid rgba(253, 164, 175, 0.35);
+  color: var(--danger);
+  border-radius: var(--radius-pill);
+}
+
+button.danger:hover:not(:disabled) {
+  background: rgba(253, 164, 175, 0.2);
+  border-color: var(--danger);
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+select,
+textarea,
+.field input:not([type="radio"]):not([type="checkbox"]):not([type="range"]):not([type="color"]),
+.field select,
+.field textarea {
+  background: var(--bg-deep);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    background 0.15s ease;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):hover,
+select:hover,
+textarea:hover {
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.search {
+  border-radius: var(--radius-pill) !important;
+  padding-left: 1rem !important;
+  padding-right: 1rem !important;
+  background: var(--surface) !important;
+}
+
+.inline-select {
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  padding: 0.25rem 0.75rem;
+}
+
+.tag,
+.badge {
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+  font-size: 0.73rem;
+  letter-spacing: 0.01em;
+}
+
+/* 2. Shell, Topbar & Navigation Rail */
+.canva-shell {
+  background: var(--bg);
+}
+
+.canva-shell .topbar {
+  background: rgba(24, 24, 29, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 20px;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.brand-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--express-gradient);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(139, 92, 246, 0.35);
+}
+
+.brand-wordmark {
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.brand-wordmark span {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.crumb {
+  padding: 0.24rem 0.7rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.canva-rail {
+  width: var(--rail-w);
+  flex: 0 0 var(--rail-w);
+  background: var(--surface);
+  border-right: 1px solid var(--border-subtle);
+  padding: 14px 8px;
+}
+
+.rail-item {
+  width: 58px;
+  padding: 10px 4px;
+  border-radius: 12px;
+  color: var(--muted);
+  border: 1px solid transparent;
+}
+
+.rail-item:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.rail-item.active {
+  background: linear-gradient(180deg, rgba(92, 92, 224, 0.24), rgba(92, 92, 224, 0.14));
+  border-color: rgba(143, 155, 255, 0.34);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.rail-item.active .rail-icon {
+  color: var(--accent);
+}
+
+/* 3. Workspace Home Hero & Deck Cards */
+.canva-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  padding: 30px 34px;
+  background: var(--express-hero-gradient);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: var(--shadow-md);
+}
+
+.canva-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 85% 20%, rgba(255, 75, 110, 0.28), transparent 45%),
+    radial-gradient(circle at 18% 90%, rgba(56, 189, 248, 0.22), transparent 42%);
+  pointer-events: none;
+}
+
+.canva-hero > * {
+  position: relative;
+  z-index: 1;
+}
+
+.canva-hero-copy h1 {
+  font-size: 1.85rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.hero-cta {
+  background: #ffffff;
+  color: #1e1b4b;
+  font-weight: 700;
+  padding: 12px 24px;
+  border-radius: var(--radius-pill);
+  box-shadow: 0 8px 24px rgba(11, 11, 14, 0.28);
+}
+
+.hero-cta:hover {
+  background: #f8fafc;
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(11, 11, 14, 0.36);
+}
+
+.deck-card {
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.deck-card:hover {
+  border-color: rgba(143, 155, 255, 0.36);
+  box-shadow: var(--shadow-lg);
+}
+
+.deck-cover {
+  background: radial-gradient(circle at 50% 35%, #23232d 0%, #141419 100%);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.deck-body h2 {
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+.deck-card-actions {
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.deck-card-actions .card-open {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.28rem 0.78rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.deck-card-actions .card-open:hover {
+  background: var(--express-blue);
+  color: #ffffff;
+  text-decoration: none;
+}
+
+.empty-hero {
+  border-radius: 20px;
+  background: linear-gradient(180deg, var(--surface) 0%, var(--bg-deep) 100%);
+  border: 1px dashed var(--border-strong);
+  padding: 3.5rem 1.5rem;
+}
+
+/* 4. Kit Galleries (Themes, Templates, Blueprints, Media kits) */
+.canva-page-head h1 {
+  font-size: 1.7rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.kit-card {
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+}
+
+.kit-card:hover {
+  border-color: rgba(143, 155, 255, 0.36);
+}
+
+.kit-card-title {
+  color: var(--text);
+}
+
+.kit-card-actions .card-open {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.26rem 0.75rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.kit-card-actions .card-open:hover {
+  background: var(--express-blue);
+  color: #ffffff;
+  text-decoration: none;
+}
+
+/* 5. Deck Studio, ToolRail, Filmstrip & Stage Artboard */
+.studio-workspace {
+  border-radius: 16px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-deep);
+  box-shadow: var(--shadow-md);
+}
+
+.tool-rail {
+  width: 70px;
+  flex: 0 0 70px;
+  background: var(--surface);
+  padding: 0.65rem 0.4rem;
+  gap: 0.35rem;
+}
+
+.tool-rail-btn {
+  border-radius: 12px;
+  padding: 0.55rem 0.25rem;
+  gap: 0.28rem;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.tool-rail-btn.active {
+  background: linear-gradient(180deg, rgba(92, 92, 224, 0.25), rgba(92, 92, 224, 0.14));
+  border-color: rgba(143, 155, 255, 0.4);
+  color: #ffffff;
+}
+
+.tool-rail-btn.active .tool-rail-icon {
+  color: var(--accent);
+}
+
+.studio-drawer {
+  background: var(--panel);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.studio-drawer-head {
+  background: var(--surface);
+  padding: 0.75rem 1rem;
+}
+
+.studio-drawer-head h2 {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.slide-filmstrip {
+  background: var(--surface);
+}
+
+.filmstrip-row {
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border-subtle);
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+.filmstrip-row:hover {
+  border-color: var(--border-strong);
+}
+
+.filmstrip-row.current {
+  border-color: var(--express-blue);
+  background: rgba(20, 115, 230, 0.14);
+  box-shadow: 0 0 0 1px rgba(20, 115, 230, 0.35);
+}
+
+.filmstrip-thumb {
+  border-radius: 6px;
+}
+
+/* Studio Dot-Grid Artboard Mat */
+.stage-viewport,
+.kit-stage-viewport {
+  background-color: #0d0d11;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.stage-toolbar,
+.kit-stage-toolbar {
+  background: rgba(24, 24, 29, 0.92);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0.5rem 1rem;
+}
+
+.zoom-btn {
+  border-radius: var(--radius-pill) !important;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.76rem;
+}
+
+.zoom-btn.active {
+  background: var(--express-blue) !important;
+  border-color: var(--express-blue) !important;
+  color: #ffffff !important;
+}
+
+.kit-stage-frame {
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+
+.studio-statusbar {
+  background: var(--surface);
+  border-top: 1px solid var(--border-subtle);
+  padding: 0.4rem 0.85rem;
+}
+
+.grid-slide-card,
+.slide-card {
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.grid-slide-card.current {
+  border-color: var(--express-blue);
+  box-shadow: 0 0 0 2px rgba(20, 115, 230, 0.28);
+}
+
+/* 6. Kit Editors (KitStageLayout) */
+.kit-stage-layout {
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-md);
+}
+
+.kit-inspector {
+  background: var(--panel);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.kit-inspector-head {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+/* 7. Settings, Providers & Team Mode */
+.settings-tabs {
+  display: inline-flex;
+  gap: 0.35rem;
+  padding: 0.3rem;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 1.5rem;
+}
+
+.settings-tab {
+  font-family: var(--sans);
+  font-weight: 600;
+  font-size: 0.86rem;
+  padding: 0.45rem 1.05rem;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+}
+
+.settings-tab.active {
+  background: var(--express-blue);
+  border-color: var(--express-blue);
+  color: #ffffff;
+}
+
+.team-row {
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  padding: 1rem 1.15rem;
+}
+
+.provider-card,
+.settings-card,
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.settings-nav {
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  padding: 0.9rem 0.75rem;
+  gap: 0.3rem;
+}
+
+.settings-nav .eyebrow {
+  font-family: var(--sans);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+  padding: 0.25rem 0.65rem 0.4rem;
+  margin: 0;
+}
+
+.settings-nav a {
+  font-family: var(--sans);
+  font-weight: 500;
+  font-size: 0.86rem;
+  padding: 0.55rem 0.85rem;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.settings-nav a:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.settings-nav a.active {
+  background: var(--accent-soft);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px rgba(143, 155, 255, 0.35);
+}
+
+.engine-card {
+  background: var(--bg-deep);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 0.75rem 0.85rem;
+}
+
+.settings {
+  display: grid;
+  gap: 1.15rem;
+}
+
+.settings-head {
+  margin-bottom: 0.25rem;
+}
+
+.settings-head h1 {
+  font-size: 1.7rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.settings-card {
+  padding: 1.35rem 1.4rem;
+  gap: 1rem;
+}
+
+.settings-card .card-title {
+  font-size: 1.05rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+.settings .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+.settings .field select {
+  background: var(--bg-deep);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  font-family: var(--sans);
+}
+
+.segmented-radios {
+  border-radius: var(--radius-pill);
+  background: var(--bg-deep);
+  border: 1px solid var(--border-subtle);
+  padding: 4px;
+  gap: 4px;
+}
+
+.segmented-radios legend {
+  font-family: var(--sans);
+  font-weight: 600;
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}
+
+.segmented-radios .choice {
+  font-family: var(--sans);
+  font-weight: 500;
+  border-radius: var(--radius-pill);
+  padding: 0.45rem 0.75rem;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.segmented-radios .choice:hover {
+  color: var(--text);
+}
+
+.segmented-radios .choice:has(input:checked) {
+  background: var(--express-blue);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+[data-testid="test-result"] .ok {
+  font-family: var(--sans);
+  border-radius: 12px;
+  background: rgba(45, 212, 191, 0.1);
+  border: 1px solid rgba(45, 212, 191, 0.25);
+}
+
+.notes-drawer {
+  background: var(--surface);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.error-notice,
+.warning {
+  border-radius: 12px;
+}
+
+/* 8. Auth Screens (Login & Setup Admin) */
+.auth-screen {
+  background:
+    radial-gradient(circle at 20% 20%, rgba(124, 58, 237, 0.22), transparent 42%),
+    radial-gradient(circle at 80% 80%, rgba(20, 115, 230, 0.2), transparent 42%), var(--bg-deep);
+}
+
+.auth-card {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  padding: 2rem;
+  box-shadow: var(--shadow-lg);
+}
+
+/* 9. Modals & Dialogs */
+.dialog,
+.leave-prompt-card {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  box-shadow: var(--shadow-lg);
+}
+
+.dialog::backdrop,
+.leave-prompt-backdrop {
+  background: rgba(8, 8, 12, 0.74);
+  backdrop-filter: blur(6px);
+}
+
+.dialog .mode-tabs {
+  border-radius: var(--radius-pill);
+  padding: 4px;
+}
+
+.dialog .mode-tabs .mode-tab,
+.dialog .mode-tabs button {
+  border-radius: var(--radius-pill);
+}

@@ -1,46 +1,54 @@
 :root {
   color-scheme: dark;
-  /* Stitch "Flipbook Studio" palette */
-  --bg: #10141a;
-  --bg-deep: #0a0e14;
-  --panel: #1c2026;
-  --panel-high: #262a31;
-  --panel-highest: #31353c;
-  --line: #464554;
-  --text: #dfe2eb;
-  --muted: #c7c4d7;
-  --faint: #908fa0;
-  --accent: #c0c1ff;
-  --accent-strong: #8083ff;
-  --on-accent: #07006c;
-  --ok: #4edea3;
-  --danger: #ffb4ab;
-  --danger-bg: #93000a;
-  --warn: #f6c453;
+  /* Adobe Express-inspired Spectrum dark studio palette */
+  --bg: #111114;
+  --bg-deep: #0b0b0e;
+  --panel: #1c1c22;
+  --panel-high: #25252d;
+  --panel-highest: #30303a;
+  --line: rgba(255, 255, 255, 0.1);
+  --text: #f4f4f6;
+  --fg: #f4f4f6;
+  --muted: #b4b4c0;
+  --faint: #7e7e8f;
+  --accent: #8f9bff;
+  --accent-strong: #5c5ce0;
+  --on-accent: #ffffff;
+  --ok: #2dd4bf;
+  --danger: #fda4af;
+  --danger-bg: #7f1d1d;
+  --warn: #fbbf24;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
-  /* Release 4 Canva-inspired Studio tokens (US-30 · D45) */
-  --surface: #151921;
-  --surface-elevated: #202530;
-  --surface-hover: #292f3d;
+  /* Express studio surfaces, radii & elevation */
+  --surface: #18181d;
+  --surface-elevated: #22222a;
+  --surface-hover: #2b2b35;
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.16);
-  --accent-soft: rgba(128, 131, 255, 0.14);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.36);
-  --shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.52);
-  --header-h: 56px;
-  --rail-w: 64px;
-  --statusbar-h: 32px;
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --focus-ring: 0 0 0 2px var(--bg-deep), 0 0 0 4px var(--accent-strong);
+  --accent-soft: rgba(92, 92, 224, 0.18);
+  --express-blue: #1473e6;
+  --express-blue-hover: #2680eb;
+  --express-gradient: linear-gradient(135deg, #ff4b6e 0%, #8b5cf6 52%, #3b82f6 100%);
+  --express-hero-gradient: linear-gradient(125deg, #1b1740 0%, #4c1d95 42%, #6d28d9 72%, #1d4ed8 100%);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.24);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.58);
+  --header-h: 58px;
+  --rail-w: 74px;
+  --statusbar-h: 36px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-pill: 9999px;
+  --focus-ring: 0 0 0 2px var(--bg-deep), 0 0 0 4px var(--accent);
 
   font: 14px/1.5 var(--sans);
   background: var(--bg);
   color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 html,
 body {
