@@ -35,11 +35,12 @@ test("an Instagram PNG export shows progress and writes one PNG per slide", asyn
   await dialog.getByLabel("Preset").selectOption("instagram");
   await dialog.getByLabel("Output folder (in the workspace)").fill("exports/e2e-instagram");
   await dialog.getByRole("button", { name: "Start export" }).click();
-  await expect(dialog.getByTestId("export-status")).toContainText("Done: 6 files in exports/e2e-instagram", {
+  await expect(dialog.getByTestId("export-status")).toContainText("Done: 7 files in exports/e2e-instagram", {
     timeout: 60_000,
   });
   const files = await fs.readdir(path.join(WORKSPACE, "exports/e2e-instagram"));
   expect(files.filter((name) => name.endsWith(".png"))).toHaveLength(5);
+  expect(files).toContain("layout.json");
   expect(files).toContain("README.txt");
 });
 
