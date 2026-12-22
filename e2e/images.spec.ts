@@ -243,7 +243,7 @@ test("refused files show why, write nothing and leave the Markdown alone", async
   const errors = page.getByTestId("upload-errors");
   await expect(errors).toContainText("fake.png: This file isn't a real PNG image.");
   await expect(errors).toContainText("huge.png: Images can be at most 8 MB.");
-  await expect(errors).toContainText("notes.txt: Upload a PNG, JPEG, GIF, WebP or SVG image.");
+  await expect(errors).toContainText("notes.txt: Upload a PNG, JPEG, GIF, WebP, SVG, MP4 or WebM file.");
   await expect(page.getByTestId("images-empty")).toBeVisible();
   expect(await listAssets()).toEqual([]);
 
