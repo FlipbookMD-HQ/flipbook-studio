@@ -4585,3 +4585,57 @@ a.button.primary:active,
 .kit-compare-source-diff {
   min-width: 0;
 }
+
+/* US-61: songs. */
+.song-section {
+  margin-top: 40px;
+}
+.song-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 4px 20px;
+  align-items: start;
+  margin: 20px 0 28px;
+  padding: 12px 20px 16px;
+  border: 1px solid var(--line, #d8d8d8);
+  border-radius: 12px;
+}
+.song-settings legend {
+  padding: 0 6px;
+  font-weight: 700;
+}
+.song-parts {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.song-parts li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 10px 16px;
+  border: 1px solid var(--line, #d8d8d8);
+  border-radius: 10px;
+}
+.song-broken li {
+  margin-bottom: 16px;
+}
+.song-broken pre {
+  padding: 8px 12px;
+  overflow-x: auto;
+  border-left: 3px solid var(--danger, #c9252d);
+}
+/* Selects and numbers stand side by side here, so they look the same. */
+.song-settings .field > span,
+.song-settings .field > label {
+  color: var(--text);
+  font: 600 0.9rem var(--sans);
+  letter-spacing: normal;
+  text-transform: none;
+}
+.song-settings .field select {
+  min-height: 37px;
+  border-radius: 8px;
+  padding: 0.5rem 0.6rem;
+}

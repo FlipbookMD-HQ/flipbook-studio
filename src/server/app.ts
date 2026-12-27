@@ -13,6 +13,8 @@ import {
   AuthMePatchRequestSchema,
   AuthSetupRequestSchema,
   CreateDeckRequestSchema,
+  CreateSongRequestSchema,
+  SaveSongRequestSchema,
   CreateTeamUserRequestSchema,
   CSRF_HEADER,
   DeckAccessRuleSchema,
@@ -114,6 +116,7 @@ import {
 import { resolveInside } from "./paths.js";
 import { CoverPreviewCache, renderCoverPreview } from "./cover-preview.js";
 import { scanWorkspace } from "./workspace.js";
+import { createWorkspaceSong, findSong, saveSong, songDetail } from "./songs.js";
 import { importSource } from "./import.js";
 import { SourceStore } from "./sources.js";
 import { ProposalStore, applyProposal } from "./ai/proposals.js";
@@ -645,6 +648,7 @@ export function createApp(options: AppOptions) {
       const store = await authStorePromise!;
       const user = c.get("authUser")!;
       workspace.decks = workspace.decks.filter((d) => store.canAccessDeck(user, d.id));
+      workspace.songs = workspace.songs.filter((s) => store.canAccessDeck(user, s.id));
     }
     return c.json(workspace);
   });
@@ -935,6 +939,23 @@ export function createApp(options: AppOptions) {
       CreateDeckRequestSchema.parse(await jsonBody(c)),
     );
     return c.json(await deckDetail(options.workspace, created.id), 201);
+  });
+  // US-61: songs. A folder that is also a deck has the same ID, so the deck's access rule applies.
+  api.post("/songs", requireEditor, async (c) => {
+    const id = await createWorkspaceSong(options.workspace, CreateSongRequestSchema.parse(await jsonBody(c)));
+    return c.json(await songDetail(options.workspace, id), 201);
+  });
+  api.get("/songs/:id", async (c) => {
+    const id = c.req.param("id");
+    await requireDeckAccess(c, id);
+    return c.json(await songDetail(options.workspace, id));
+  });
+  api.put("/songs/:id", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    await findSong(options.workspace, id);
+    const { baseHash, text } = SaveSongRequestSchema.parse(await jsonBody(c));
+    return c.json({ hash: await saveSong(options.workspace, id, baseHash, text) });
   });
   // US-20: duplicate a deck beside itself.
   api.post("/decks/:id/duplicate", requireEditor, async (c) => {

@@ -81,6 +81,10 @@ export const ERROR_CODES = [
   "USER_EXISTS",
   "USER_NOT_FOUND",
   "LAST_ADMIN",
+  // US-61: songs.
+  "SONG_NOT_FOUND",
+  "SONG_EXISTS",
+  "SONG_INVALID",
   "INTERNAL",
 ] as const;
 
@@ -120,9 +124,44 @@ export const DeckSummarySchema = z.object({
 });
 export type DeckSummary = z.infer<typeof DeckSummarySchema>;
 
+// US-61: songs. IDs are built like deck IDs, so a folder that is both has one ID.
+export const SongSummarySchema = z.object({
+  id: z.string(),
+  path: z.string(),
+  kind: z.enum(["project", "single"]),
+  title: z.string(),
+  /** Seconds. */
+  duration: z.number(),
+  parts: z.number().int().nonnegative(),
+  error: ApiErrorSchema.nullable(),
+});
+export type SongSummary = z.infer<typeof SongSummarySchema>;
+
+/** A mistake in a song, as Score reports it. */
+export const SongIssueSchema = z.object({
+  code: z.string(),
+  message: z.string(),
+  hint: z.string(),
+  file: z.string().optional(),
+  path: z.string().optional(),
+  line: z.number().optional(),
+});
+export type SongIssue = z.infer<typeof SongIssueSchema>;
+
+export const SongDetailSchema = z.object({
+  song: SongSummarySchema.pick({ id: true, path: true, kind: true, title: true }).extend({
+    file: z.string(),
+  }),
+  text: z.string(),
+  hash: z.string(),
+  issues: z.array(SongIssueSchema),
+});
+export type SongDetail = z.infer<typeof SongDetailSchema>;
+
 export const WorkspaceSchema = z.object({
   root: z.string(),
   decks: z.array(DeckSummarySchema),
+  songs: z.array(SongSummarySchema),
   library: z.object({
     themes: z.array(KitRefSchema),
     templates: z.array(KitRefSchema),
@@ -219,6 +258,16 @@ export const CreateDeckRequestSchema = z.object({
   group: z.string().trim().min(1).nullable(),
 });
 export type CreateDeckRequest = z.infer<typeof CreateDeckRequestSchema>;
+
+// US-61: POST /api/songs and PUT /api/songs/:id.
+export const SONG_MAX_BYTES = 1024 * 1024;
+export const CreateSongRequestSchema = z.object({
+  name: z.string().regex(DECK_NAME, "Use 1-60 lowercase letters, digits or dashes."),
+  title: z.string().trim().min(1, "Use 1-80 characters.").max(80, "Use 1-80 characters."),
+});
+export type CreateSongRequest = z.infer<typeof CreateSongRequestSchema>;
+export const SaveSongRequestSchema = z.object({ baseHash: Hash, text: z.string() });
+export const SaveSongResponseSchema = z.object({ hash: z.string() });
 
 // POST /api/decks/:id/duplicate (US-20, D26). The copy goes next to the original.
 export const DuplicateDeckRequestSchema = z.object({

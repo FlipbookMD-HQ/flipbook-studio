@@ -1,0 +1,13 @@
+# My notes: keep this comment.
+version: 1
+seed:   7        # the lucky one
+duration: 8
+scale: { root: A2,   mode: minor_pentatonic }   # sad but calm
+tempo: [{ beat: 0, bpm: 120 }]
+
+parts:
+  - id: lead   # the tune
+    rhythm: { rule: euclidean, pulses: 5, steps: 16 }
+    melody:
+      rule: markov
+      octaves: 2

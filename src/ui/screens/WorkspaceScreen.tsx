@@ -7,6 +7,7 @@ import type { DeckSummary } from "../../shared/api";
 import { ErrorNotice, Shell } from "./Shell";
 import { NewDeckDialog } from "./NewDeckDialog";
 import { DuplicateDeckButton } from "./Duplicate";
+import { NewSongDialog, SongList } from "./SongList";
 
 /** Lazily mounts a sandboxed slide-1 cover iframe only when scrolled near the viewport. */
 export function CoverPreview({ deck }: { deck: DeckSummary }) {
@@ -149,6 +150,7 @@ export function WorkspaceScreen() {
   const isViewer = auth?.session?.mode === "team" && auth.session.user?.role === "viewer";
   const workspace = useQuery({ queryKey: ["workspace"], queryFn: getWorkspace });
   const [creating, setCreating] = useState(false);
+  const [creatingSong, setCreatingSong] = useState(false);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("title");
 
@@ -165,7 +167,7 @@ export function WorkspaceScreen() {
     );
   }
 
-  const { root, decks, library } = workspace.data;
+  const { root, decks, songs, library } = workspace.data;
   const q = query.trim().toLowerCase();
   const shown = decks
     .filter((d) => !q || `${d.title} ${d.path} ${d.group ?? ""}`.toLowerCase().includes(q))
@@ -258,6 +260,8 @@ export function WorkspaceScreen() {
           )}
         </>
       )}
+      <SongList songs={songs} onCreate={isViewer ? null : () => setCreatingSong(true)} />
+      {creatingSong ? <NewSongDialog onClose={() => setCreatingSong(false)} /> : null}
       {creating ? <NewDeckDialog kits={library.groups} onClose={() => setCreating(false)} /> : null}
     </Shell>
   );

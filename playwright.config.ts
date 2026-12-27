@@ -42,6 +42,8 @@ export default defineConfig({
       ...studio(".e2e-blueprints", 4397),
       command: `"${process.execPath}" e2e/fresh-workspace.mjs .e2e-blueprints fixtures/ws && "${process.execPath}" e2e/fresh-workspace.mjs .e2e-bp-library && "${process.execPath}" bin/flipbook-studio.js .e2e-blueprints --no-open --port 4397 --library .e2e-bp-library`,
     },
+    // US-61: songs, on a copy that the tests change.
+    fresh(".e2e-songs", 4425, "fixtures/songs"),
     // Media kit editor: an empty workspace and a library with two templates and a blueprint.
     {
       ...studio(".e2e-media", 4398),

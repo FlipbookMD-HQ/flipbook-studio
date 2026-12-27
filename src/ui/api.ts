@@ -4,6 +4,9 @@ import {
   DeckAssetsResponseSchema,
   UploadAssetResponseSchema,
   type CreateDeckRequest,
+  type CreateSongRequest,
+  SaveSongResponseSchema,
+  SongDetailSchema,
   type PatchDeckRequest,
   DeckComparisonSchema,
   KitComparisonSchema,
@@ -212,6 +215,13 @@ export const patchDeck = (id: string, request: PatchDeckRequest) =>
 
 export const createDeck = (request: CreateDeckRequest) =>
   apiFetch("/api/decks", DeckDetailSchema, { method: "POST", body: JSON.stringify(request) });
+
+const songUrl = (id: string) => `/api/songs/${encodeURIComponent(id)}`;
+export const getSong = (id: string) => apiFetch(songUrl(id), SongDetailSchema);
+export const createSong = (request: CreateSongRequest) =>
+  apiFetch("/api/songs", SongDetailSchema, { method: "POST", body: JSON.stringify(request) });
+export const saveSong = (id: string, baseHash: string, text: string) =>
+  apiFetch(songUrl(id), SaveSongResponseSchema, { method: "PUT", body: JSON.stringify({ baseHash, text }) });
 
 export const previewSlide = (
   deckId: string,
