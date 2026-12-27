@@ -1,0 +1,25 @@
+# The first piece of music made with flipbook-score.
+# Hear it with: flipbook score export examples/first.score.yml
+version: 1
+seed: 42
+duration: 16
+beatsPerBar: 4
+scale: { root: A2, mode: minor_pentatonic }
+tempo:
+  - { beat: 0, bpm: 105 }
+
+parts:
+  # Five hits spread as evenly as possible over 16 steps. Every note moves a little from the last one.
+  - id: lead
+    rhythm: { rule: euclidean, pulses: 5, steps: 16, rotate: 2 }
+    melody: { rule: markov, order: 2, octaves: 2, octave: 1 }
+
+  # A pattern that repeats itself at every scale, like a fractal.
+  - id: arp
+    rhythm: { rule: euclidean, pulses: 9, steps: 16, gate: 0.6 }
+    melody: { rule: lsystem, axiom: A, grammar: { A: A+B, B: A--B }, iterations: 6, octaves: 1, octave: 2 }
+
+  # A written bass line under the generated parts.
+  - id: bass
+    rhythm: { rule: steps, pattern: "X..x..x.X..x..x." }
+    melody: { rule: notes, notes: [A1, A1, E2, G1, G1, D2, C2, C2, G1, D2, D2, A1] }
