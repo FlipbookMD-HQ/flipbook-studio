@@ -97,3 +97,65 @@ test("shows the line of a mistake, and opens the song once it is fixed", async (
   await writeFile(file, before.replace("duration: 90", "duration: 9"));
   await expect(page.getByLabel("Length")).toHaveValue("9");
 });
+
+test("plays, jumps, repeats, changes the tempo while playing, and stops", async ({ page }) => {
+  await page.goto(STUDIO);
+  await page.getByTestId("song-card").filter({ hasText: "band" }).getByRole("link").click();
+  const position = page.getByLabel("Position");
+  await expect(position).toBeEnabled();
+  const now = async () => Number(await position.inputValue());
+
+  await page.getByRole("heading", { level: 1 }).click();
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+  await expect.poll(now).toBeGreaterThan(0.3);
+
+  await position.fill("8");
+  await expect.poll(now).toBeGreaterThan(8.2);
+
+  await page.getByLabel("from bar").selectOption("2");
+  await page.getByLabel("to bar").selectOption("2");
+  await page.getByLabel("Repeat").check();
+  await expect(page.getByTestId("song-position")).toContainText("Bar 2,");
+  // Longer than one bar, so it went round at least once.
+  await page.waitForTimeout(2600);
+  await expect(page.getByTestId("song-position")).toContainText("Bar 2,");
+
+  await page.getByLabel("Tempo").fill("150");
+  await page.getByLabel("Tempo").press("Space");
+  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+  await page.getByLabel("Tempo").fill("150");
+  await page.getByLabel("Tempo").press("Enter");
+  // At 150 beats a minute, the second bar is from 1.6 to 3.2 seconds.
+  await expect(position).toHaveAttribute("max", "16");
+  await expect.poll(now).toBeLessThan(3.21);
+  await expect(page.getByTestId("song-position")).toContainText("Bar 2,");
+
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
+  const stopped = await now();
+  await page.waitForTimeout(200);
+  expect(await now()).toBe(stopped);
+  await page.getByLabel("Repeat").uncheck();
+  await page.getByRole("button", { name: "Back to start" }).click();
+  expect(await now()).toBe(0);
+  await position.press("ArrowRight");
+  await expect(page.getByTestId("song-position")).toContainText("Bar 1, beat 2");
+});
+
+test("says why there is no sound, and still edits", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.AudioContext = class {
+      constructor() {
+        throw new Error("no audio");
+      }
+    } as unknown as typeof AudioContext;
+  });
+  await page.goto(STUDIO);
+  await page.getByTestId("song-card").filter({ hasText: "band" }).getByRole("link").click();
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(page.getByRole("alert")).toContainText("could not start the sound");
+  await page.getByLabel("Seed").fill("77");
+  await page.getByLabel("Seed").press("Enter");
+  await expect(page.getByTestId("save-state")).toHaveText("Not saved");
+});
