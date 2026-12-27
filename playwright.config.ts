@@ -15,7 +15,12 @@ const fresh = (workspace: string, port: number, source = "") => {
 
 export default defineConfig({
   testDir: "e2e",
-  use: { ...devices["Desktop Chrome"] },
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    // US-80: sound is made by the browser itself, so it is checked in all three.
+    { name: "firefox", use: { ...devices["Desktop Firefox"] }, testMatch: "sound.spec.ts" },
+    { name: "webkit", use: { ...devices["Desktop Safari"] }, testMatch: "sound.spec.ts" },
+  ],
   webServer: [
     studio("fixtures/ws", 4391),
     studio("fixtures/empty", 4392),

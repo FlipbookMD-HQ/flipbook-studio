@@ -4639,3 +4639,33 @@ a.button.primary:active,
   border-radius: 8px;
   padding: 0.5rem 0.6rem;
 }
+/* US-80: playback stays in view while the song is changed. */
+.transport {
+  position: sticky;
+  top: calc(var(--header-h, 58px) + 8px);
+  z-index: 5;
+  display: grid;
+  gap: 10px;
+  margin: 20px 0 0;
+  padding: 14px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.transport-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+}
+.transport input[type="range"] {
+  flex: 1 1 200px;
+  accent-color: var(--accent-strong);
+}
+.transport-time {
+  min-width: 190px;
+  font-variant-numeric: tabular-nums;
+}
+.transport p {
+  margin: 0;
+}

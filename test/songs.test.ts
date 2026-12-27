@@ -201,6 +201,37 @@ describe("saving a song", () => {
   });
 });
 
+describe("the sound worker's rules", () => {
+  it("lets only the worker's own file run WebAssembly", async () => {
+    const uiDir = await tempDir();
+    const names = [
+      "sound.worker-aB_-9.js",
+      "index-aB9.js",
+      "xsound.worker-a.js",
+      "sound.worker-a.css",
+      "engine-a.wasm",
+    ];
+    await write(uiDir, Object.fromEntries(names.map((name) => [`assets/${name}`, "x"])));
+    await write(uiDir, { "index.html": "<p>shell</p>" });
+    const app = await makeApp(await tempDir(), [], { uiDir });
+    const get = (at: string) => app.request(`http://127.0.0.1:${PORT}${at}`, { headers: headers() });
+    const rules = await Promise.all(
+      names.map(async (name) => (await get(`/assets/${name}`)).headers.get("content-security-policy")),
+    );
+    expect(rules).toEqual([
+      "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'",
+      null,
+      null,
+      null,
+      null,
+    ]);
+    expect((await get("/assets/engine-a.wasm")).headers.get("content-type")).toBe("application/wasm");
+    const page = (await get("/songs/x")).headers.get("content-security-policy")!;
+    expect(page).toContain("script-src 'self';");
+    expect(page).not.toContain("wasm");
+  });
+});
+
 describe("songs in team mode", () => {
   it("lets viewers read, members change, and nobody pass a deck's access rule", async () => {
     const workspace = await tempDir();

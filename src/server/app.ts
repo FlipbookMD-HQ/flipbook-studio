@@ -148,6 +148,10 @@ const SOURCE_SWEEP_MS = 5 * 60 * 1000;
 export const UI_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; " +
   "font-src 'self' data: https: http:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+/** US-80 (D83): only the sound worker may run WebAssembly, and it can load nothing from other sites. */
+export const SOUND_WORKER_CSP =
+  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
+const SOUND_WORKER = /^\/assets\/sound\.worker-[\w-]+\.js$/;
 export const FILE_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox";
 export const COVER_PREVIEW_CSP =
@@ -158,6 +162,7 @@ export const VERSION_PREVIEW_CSP = `${UI_CSP}; sandbox`;
 
 const STATIC_TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
+  ".wasm": "application/wasm",
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
@@ -1391,6 +1396,7 @@ export function createApp(options: AppOptions) {
         headers: {
           "Content-Type": STATIC_TYPES[path.extname(file!)] ?? "application/octet-stream",
           "Cache-Control": "no-cache",
+          ...(SOUND_WORKER.test(pathname) ? { "Content-Security-Policy": SOUND_WORKER_CSP } : {}),
         },
       });
     }

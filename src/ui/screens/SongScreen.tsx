@@ -6,6 +6,7 @@ import { ApiRequestError, getSong, saveSong } from "../api";
 import { useAuth } from "../auth";
 import type { ApiError, SongDetail, SongIssue } from "../../shared/api";
 import { setInSong, type SongPath, type SongValue } from "../song/edit";
+import { Transport } from "../song/Transport";
 import { ErrorNotice, Shell } from "./Shell";
 import { clock } from "./SongList";
 
@@ -162,6 +163,7 @@ function SongEditor({ detail }: { detail: SongDetail }) {
         {clock(score.duration)} · {song.file}
       </p>
       {save.error ? <ErrorNotice error={asApiError(save.error)} onDismiss={() => save.reset()} /> : null}
+      <Transport text={text} beatsPerBar={score.beatsPerBar} />
       <fieldset className="song-settings" disabled={readOnly}>
         <legend>Song</legend>
         <NumberField
