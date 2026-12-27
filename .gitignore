@@ -14,4 +14,5 @@ playwright-report/
 .e2e-media/
 .e2e-media-library/
 .e2e-songs/
+.e2e-songs-recovery/
 .e2e-config/

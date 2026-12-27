@@ -116,7 +116,8 @@ import {
 import { resolveInside } from "./paths.js";
 import { CoverPreviewCache, renderCoverPreview } from "./cover-preview.js";
 import { scanWorkspace } from "./workspace.js";
-import { createWorkspaceSong, findSong, saveSong, songDetail } from "./songs.js";
+import { SongDraftStore } from "./song-drafts.js";
+import { checkSize, createWorkspaceSong, draftKey, findSong, saveSong, songDetail } from "./songs.js";
 import { importSource } from "./import.js";
 import { SourceStore } from "./sources.js";
 import { ProposalStore, applyProposal } from "./ai/proposals.js";
@@ -204,6 +205,8 @@ export interface AppOptions {
   authStore?: AuthStore;
   /** US-22: test seam for login rate limiting. */
   rateLimiter?: LoginRateLimiter;
+  /** US-62: recovery copies of songs (default: in the OS config folder). */
+  songDrafts?: SongDraftStore;
 }
 
 export type Env = {
@@ -274,6 +277,8 @@ export function createApp(options: AppOptions) {
   const sweep = setInterval(() => void sources.sweep(options.workspace).catch(() => {}), SOURCE_SWEEP_MS);
   sweep.unref();
   const chats = new ChatSessionStore();
+  const songDrafts = options.songDrafts ?? new SongDraftStore(path.join(configDir(), "song-drafts"));
+  void songDrafts.sweep().catch(() => {});
   const journal = new DeckJournal();
   const kitJournal = new KitJournal();
   // US-23: version history. Git is checked once, at startup.
@@ -948,19 +953,46 @@ export function createApp(options: AppOptions) {
   // US-61: songs. A folder that is also a deck has the same ID, so the deck's access rule applies.
   api.post("/songs", requireEditor, async (c) => {
     const id = await createWorkspaceSong(options.workspace, CreateSongRequestSchema.parse(await jsonBody(c)));
-    return c.json(await songDetail(options.workspace, id), 201);
+    return c.json({ ...(await songDetail(options.workspace, id)), draft: null }, 201);
   });
   api.get("/songs/:id", async (c) => {
     const id = c.req.param("id");
     await requireDeckAccess(c, id);
-    return c.json(await songDetail(options.workspace, id));
+    const detail = await songDetail(options.workspace, id);
+    if (mode === "team" && c.get("authUser")!.role === "viewer") return c.json({ ...detail, draft: null });
+    const key = await draftKey(options.workspace, id, actorKey(c));
+    let draft = await songDrafts.read(key);
+    if (draft?.text === detail.text) {
+      // It was saved after all.
+      await songDrafts.remove(key);
+      draft = null;
+    }
+    return c.json({ ...detail, draft });
   });
   api.put("/songs/:id", requireEditor, async (c) => {
     const id = c.req.param("id")!;
     await requireDeckAccess(c, id);
     await findSong(options.workspace, id);
     const { baseHash, text } = SaveSongRequestSchema.parse(await jsonBody(c));
-    return c.json({ hash: await saveSong(options.workspace, id, baseHash, text) });
+    const hash = await saveSong(options.workspace, id, baseHash, text);
+    // The song is safe now. A copy that cannot be removed must not make this look like a failure.
+    await songDrafts.remove(await draftKey(options.workspace, id, actorKey(c))).catch(() => {});
+    return c.json({ hash });
+  });
+  // US-62: the recovery copy.
+  api.put("/songs/:id/draft", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    const { baseHash, text } = SaveSongRequestSchema.parse(await jsonBody(c));
+    checkSize(text);
+    await songDrafts.write(await draftKey(options.workspace, id, actorKey(c)), { baseHash, text });
+    return c.body(null, 204);
+  });
+  api.delete("/songs/:id/draft", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    await songDrafts.remove(await draftKey(options.workspace, id, actorKey(c)));
+    return c.body(null, 204);
   });
   // US-20: duplicate a deck beside itself.
   api.post("/decks/:id/duplicate", requireEditor, async (c) => {

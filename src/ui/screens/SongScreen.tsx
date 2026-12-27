@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
-import { MODES, parseScore, type Score } from "@flipbook-md/score/browser";
-import { ApiRequestError, getSong, saveSong } from "../api";
+import { MODES, parseScore } from "@flipbook-md/score/browser";
+import { ApiRequestError, deleteSongDraft, getSong, putSongDraft, saveSong } from "../api";
 import { useAuth } from "../auth";
-import type { ApiError, SongDetail, SongIssue } from "../../shared/api";
-import { setInSong, type SongPath, type SongValue } from "../song/edit";
+import type { ApiError, SongDetail, SongDraft, SongIssue } from "../../shared/api";
+import { SongDocument } from "../song/document";
+import type { SongPath, SongValue } from "../song/edit";
+import { SongSaver, type SongServer } from "../song/saving";
 import { Transport } from "../song/Transport";
+import { undoShortcut } from "../undo";
+import { VersionsDialog } from "./ConflictDialog";
 import { ErrorNotice, Shell } from "./Shell";
 import { clock } from "./SongList";
 
@@ -22,6 +26,12 @@ const asApiError = (error: Error): ApiError =>
 
 export function SongScreen() {
   const { id = "" } = useParams();
+  return <OpenSong key={id} id={id} />;
+}
+
+function OpenSong({ id }: { id: string }) {
+  /** What to do with work that was not saved last time. */
+  const [choice, setChoice] = useState<"mine" | "file" | null>(null);
   const detail = useQuery({
     queryKey: ["song", id],
     queryFn: () => getSong(id),
@@ -30,7 +40,7 @@ export function SongScreen() {
     refetchOnWindowFocus: false,
     retry: false,
     refetchInterval: ({ state }) =>
-      state.data?.issues.length || isInvalid(state.error) ? RECHECK_MS : false,
+      choice !== "mine" && (state.data?.issues.length || isInvalid(state.error)) ? RECHECK_MS : false,
   });
   // Coming back to a song reads it again, in case it changed outside Studio meanwhile.
   const queryClient = useQueryClient();
@@ -49,7 +59,17 @@ export function SongScreen() {
       </Shell>
     );
   }
-  const { song, issues, text } = detail.data;
+  const { song, issues, text, draft } = detail.data;
+  if (draft && choice === null) {
+    return (
+      <Shell crumb={song.title}>
+        <Unsaved detail={detail.data} draft={draft} onChoose={setChoice} />
+      </Shell>
+    );
+  }
+  if (draft && choice === "mine") {
+    return <SongEditor key={song.id} detail={detail.data} restored={draft.text} />;
+  }
   if (issues.length) {
     return (
       <Shell crumb={song.title}>
@@ -57,8 +77,19 @@ export function SongScreen() {
       </Shell>
     );
   }
-  return <SongEditor key={song.id} detail={detail.data} />;
+  return <SongEditor key={song.id} detail={detail.data} restored={null} />;
 }
+
+const songServer = (id: string): SongServer => ({
+  save: (baseHash, text) => saveSong(id, baseHash, text),
+  putCopy: (baseHash, text) => putSongDraft(id, baseHash, text),
+  deleteCopy: () => deleteSongDraft(id),
+  explain(error) {
+    if (error instanceof ApiRequestError) return error.status > 501 ? null : error.error;
+    // `fetch` throws this when nothing answers.
+    return error instanceof TypeError ? null : asApiError(error as Error);
+  },
+});
 
 const isInvalid = (error: Error | null) =>
   error instanceof ApiRequestError && error.error.code === "SONG_INVALID";
@@ -88,53 +119,154 @@ function BrokenSong({ issues, text }: { issues: SongIssue[]; text: string }) {
   );
 }
 
-function SongEditor({ detail }: { detail: SongDetail }) {
+/** US-62: work that was not saved last time. Nothing else can happen before the user chooses. */
+function Unsaved({
+  detail,
+  draft,
+  onChoose,
+}: {
+  detail: SongDetail;
+  draft: SongDraft;
+  onChoose: (choice: "mine" | "file") => void;
+}) {
+  const changed = draft.baseHash !== detail.hash;
+  const usable = parseScore(draft.text).score !== null;
+  const discard = useMutation({
+    mutationFn: () => deleteSongDraft(detail.song.id),
+    onSuccess: () => onChoose("file"),
+  });
+  return (
+    <section data-testid="song-unsaved">
+      <h1>You have unsaved work in this song</h1>
+      <p>
+        Studio kept a copy from{" "}
+        <time dateTime={draft.savedAt}>{new Date(draft.savedAt).toLocaleString()}</time>.
+        {changed
+          ? " The song file has also changed since then. Compare both versions and choose which one to keep."
+          : " Restore it to go on where you stopped. The song file stays as it is until you save."}
+      </p>
+      {changed ? (
+        <div className="conflict-compare">
+          <div>
+            <h2>The song file</h2>
+            <pre className="disk-version" data-testid="disk-version">
+              {detail.text || "(empty)"}
+            </pre>
+          </div>
+          <div>
+            <h2>Your unsaved work</h2>
+            <pre className="disk-version" data-testid="local-version">
+              {draft.text}
+            </pre>
+          </div>
+        </div>
+      ) : null}
+      {usable ? null : (
+        <p className="field-error">This Studio cannot read your copy. Update Studio before you discard it.</p>
+      )}
+      {discard.error ? <ErrorNotice error={asApiError(discard.error)} /> : null}
+      <div className="song-choice">
+        <button type="button" className="primary" disabled={!usable} onClick={() => onChoose("mine")}>
+          Restore my work
+        </button>
+        <button type="button" disabled={discard.isPending} onClick={() => discard.mutate()}>
+          Discard my work
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** The file changed since it was opened, so the save was refused. */
+function SongConflict({ id, doc, saver }: { id: string; doc: SongDocument; saver: SongSaver }) {
+  const file = useQuery({ queryKey: ["song-file", id], queryFn: () => getSong(id), gcTime: 0, retry: false });
+  const { data } = file;
+  const { text } = useSyncExternalStore(doc.subscribe, doc.getState);
+
+  if (file.error) return <ErrorNotice error={asApiError(file.error)} onDismiss={() => saver.dismiss()} />;
+  return (
+    <VersionsDialog
+      what="song"
+      disk={data?.text ?? null}
+      mine={text}
+      reloadLabel="Use the version on disk"
+      onCancel={() => saver.dismiss()}
+      reloadProblem={
+        data?.issues.length ? "The version on disk has a mistake, so Studio cannot open it." : undefined
+      }
+      onReload={() => {
+        if (!data) return;
+        // One step, so Undo brings the user's own version back.
+        doc.replace(data.text);
+        saver.accept(data);
+      }}
+      onOverwrite={() => {
+        if (!data) return;
+        saver.accept(data);
+        saver.save();
+      }}
+    />
+  );
+}
+
+/** How the editor starts: from the file, or from restored work that is not saved yet. */
+function SongEditor({ detail, restored }: { detail: SongDetail; restored: string | null }) {
   const auth = useAuth();
   const readOnly = auth?.session?.mode === "team" && auth.session.user?.role === "viewer";
   const { song } = detail;
-  const [saved, setSaved] = useState({ text: detail.text, hash: detail.hash });
-  const [text, setText] = useState(detail.text);
-  // Only a valid text gets here, so there is always a score.
-  const score = parseScore(text).score as Score;
-  const dirty = text !== saved.text;
   const queryClient = useQueryClient();
-
-  const save = useMutation({
-    mutationFn: async (sent: string) => ({ text: sent, ...(await saveSong(song.id, saved.hash, sent)) }),
-    onSuccess: (result) => {
-      setSaved(result);
-      void queryClient.invalidateQueries({ queryKey: ["workspace"] });
-    },
-  });
-  const { mutate, isPending } = save;
-  const canSave = dirty && !readOnly && !isPending;
+  const [doc] = useState(() => new SongDocument(restored ?? detail.text));
+  const [saver] = useState(
+    () =>
+      new SongSaver(
+        songServer(song.id),
+        { text: detail.text, hash: detail.hash },
+        { text: restored ?? detail.text, copied: restored },
+      ),
+  );
+  const { text, score, canUndo, canRedo } = useSyncExternalStore(doc.subscribe, doc.getState);
+  const { saved, saving, away, conflict, error } = useSyncExternalStore(saver.subscribe, saver.getState);
+  const dirty = text !== saved.text;
 
   useEffect(() => {
+    if (!readOnly) saver.edit(text);
+  }, [saver, readOnly, text]);
+  useEffect(() => {
+    saver.open();
+    // The page may never come back, so do not wait for the usual second.
+    const onHide = () => document.visibilityState === "hidden" && saver.flush();
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      saver.close();
+    };
+  }, [saver]);
+  useEffect(() => {
+    void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+  }, [queryClient, saved]);
+
+  useEffect(() => {
+    if (readOnly) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== "s" || !(event.metaKey || event.ctrlKey) || event.altKey) return;
+      if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      if (event.key.toLowerCase() === "s" && (event.metaKey || event.ctrlKey) && !event.altKey) {
+        event.preventDefault();
+        // The field with the focus has already finished its number (see NumberField).
+        saver.edit(doc.getState().text);
+        if (doc.getState().text !== saver.getState().saved.text) saver.save();
+        return;
+      }
+      const step = undoShortcut(event);
+      // A field keeps its own undo while something is being typed in it.
+      if (!step || (event.target as Element).closest?.("[data-typing], textarea, [contenteditable]")) return;
       event.preventDefault();
-      if (canSave) mutate(text);
+      doc[step]();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [canSave, mutate, text]);
+  }, [doc, saver, readOnly]);
 
-  /** Changes the song, or returns why it cannot. */
-  const change = useCallback(
-    (path: SongPath, value: SongValue): string | null => {
-      let next: string;
-      try {
-        next = setInSong(text, path, value);
-      } catch (error) {
-        return (error as Error).message;
-      }
-      const [issue] = parseScore(next).issues;
-      if (issue) return issue.hint;
-      setText(next);
-      return null;
-    },
-    [text],
-  );
+  const change = (path: SongPath, value: SongValue) => doc.set(path, value);
 
   const [first] = score.tempo;
   const steady = score.tempo.length === 1;
@@ -148,12 +280,33 @@ function SongEditor({ detail }: { detail: SongDetail }) {
       actions={
         <>
           <span className="muted" role="status" data-testid="save-state">
-            {readOnly ? "Read-only" : isPending ? "Saving…" : dirty ? "Not saved" : "Saved"}
+            {readOnly
+              ? "Read-only"
+              : away && dirty
+                ? "Not saved. Studio is not answering; trying again…"
+                : saving
+                  ? "Saving…"
+                  : dirty
+                    ? "Not saved"
+                    : "Saved"}
           </span>
           {readOnly ? null : (
-            <button type="button" className="primary" disabled={!canSave} onClick={() => mutate(text)}>
-              Save
-            </button>
+            <>
+              <button type="button" disabled={!canUndo} onClick={() => doc.undo()}>
+                Undo
+              </button>
+              <button type="button" disabled={!canRedo} onClick={() => doc.redo()}>
+                Redo
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={!dirty || saving}
+                onClick={() => saver.save()}
+              >
+                Save
+              </button>
+            </>
           )}
         </>
       }
@@ -162,7 +315,8 @@ function SongEditor({ detail }: { detail: SongDetail }) {
       <p className="muted">
         {clock(score.duration)} · {song.file}
       </p>
-      {save.error ? <ErrorNotice error={asApiError(save.error)} onDismiss={() => save.reset()} /> : null}
+      {error ? <ErrorNotice error={error} onDismiss={() => saver.dismiss()} /> : null}
+      {conflict ? <SongConflict id={song.id} doc={doc} saver={saver} /> : null}
       <Transport text={text} beatsPerBar={score.beatsPerBar} />
       <fieldset className="song-settings" disabled={readOnly}>
         <legend>Song</legend>
@@ -288,6 +442,7 @@ function NumberField({
             setProblem(null);
           }
         }}
+        data-typing={draft === null ? undefined : ""}
       />
       {problem ? (
         <small id={`${id}-note`} className="field-error" role="alert">

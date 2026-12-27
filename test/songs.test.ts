@@ -103,6 +103,7 @@ describe("opening a song", () => {
       text: SONG,
       hash: sha(SONG),
       issues: [],
+      draft: null,
     });
   });
 
@@ -201,6 +202,56 @@ describe("saving a song", () => {
   });
 });
 
+describe("the recovery copy of a song", () => {
+  const url = `/songs/${idOf("my-song")}`;
+  const mine = `${SONG}# mine\n`;
+  const draftOf = async (call: Awaited<ReturnType<typeof setup>>["call"]) =>
+    ((await call("GET", url)).body as SongDetail).draft;
+  // No body comes back, so the shared helper cannot be used.
+  const send = async (root: string, method: string, body?: unknown, id = "my-song") =>
+    (await makeApp(root)).request(`http://127.0.0.1:${PORT}/api/songs/${idOf(id)}/draft`, {
+      method,
+      headers: headers({ "content-type": "application/json" }),
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+
+  it("is offered until it is discarded, and leaves the song file alone", async () => {
+    const { root, call, song } = await setup();
+    expect((await send(root, "PUT", { baseHash: sha(SONG), text: mine })).status).toBe(204);
+    expect(await draftOf(call)).toEqual({ baseHash: sha(SONG), text: mine, savedAt: expect.any(String) });
+    expect(await fs.readFile(song, "utf8")).toBe(SONG);
+    expect((await send(root, "DELETE")).status).toBe(204);
+    expect(await draftOf(call)).toBeNull();
+  });
+
+  it("goes away with a save, and when the file has the same text", async () => {
+    const { root, call, song } = await setup();
+    await send(root, "PUT", { baseHash: sha(SONG), text: mine });
+    await call("PUT", url, { baseHash: sha(SONG), text: `${SONG}# other\n` });
+    expect(await draftOf(call)).toBeNull();
+    await send(root, "PUT", { baseHash: sha(SONG), text: mine });
+    await fs.writeFile(song, mine);
+    expect(await draftOf(call)).toBeNull();
+    await fs.writeFile(song, SONG);
+    expect(await draftOf(call)).toBeNull();
+  });
+
+  it("stays when a save is refused", async () => {
+    const { root, call, song } = await setup();
+    await send(root, "PUT", { baseHash: sha(SONG), text: mine });
+    await fs.writeFile(song, `${SONG}# theirs\n`);
+    expect((await call("PUT", url, { baseHash: sha(SONG), text: mine })).status).toBe(409);
+    expect(await draftOf(call)).toMatchObject({ text: mine });
+  });
+
+  it("has the same size limit as a song, and needs one that exists", async () => {
+    const { root } = await setup();
+    const large = { baseHash: sha(SONG), text: "é".repeat(600_000) };
+    expect((await send(root, "PUT", large)).status).toBe(413);
+    expect((await send(root, "PUT", { baseHash: sha(SONG), text: mine }, "gone")).status).toBe(404);
+  });
+});
+
 describe("the sound worker's rules", () => {
   it("lets only the worker's own file run WebAssembly", async () => {
     const uiDir = await tempDir();
@@ -273,7 +324,8 @@ describe("songs in team mode", () => {
           headers: { ...base, cookie, [CSRF_HEADER]: csrfToken, "content-type": "application/json" },
           ...(body ? { body: JSON.stringify(body) } : {}),
         });
-        return { status: response.status, body: (await response.json()) as Workspace };
+        const text = await response.text();
+        return { status: response.status, body: (text ? JSON.parse(text) : null) as Workspace };
       };
     };
     const save = { baseHash: sha(SONG), text: `${SONG}# more\n` };
@@ -284,7 +336,16 @@ describe("songs in team mode", () => {
     expect((await viewer("GET", song)).status).toBe(200);
     expect((await viewer("PUT", song, save)).status).toBe(403);
     expect((await viewer("POST", "/songs", { name: "new", title: "New" })).status).toBe(403);
+    expect((await viewer("PUT", `${song}/draft`, save)).status).toBe(403);
+    expect((await viewer("DELETE", `${song}/draft`)).status).toBe(403);
     const member = await as("member");
+    const draft = async (who: typeof viewer) =>
+      ((await who("GET", song)).body as unknown as SongDetail).draft;
+    expect((await member("PUT", `${both}/draft`, save)).status).toBe(403);
+    expect((await member("PUT", `${song}/draft`, save)).status).toBe(204);
+    expect(await draft(member)).toMatchObject(save);
+    expect(await draft(viewer)).toBeNull();
+    expect(await draft(await as("admin"))).toBeNull();
     expect((await member("GET", both)).status).toBe(403);
     expect((await member("PUT", both, save)).status).toBe(403);
     expect((await member("PUT", song, save)).status).toBe(200);

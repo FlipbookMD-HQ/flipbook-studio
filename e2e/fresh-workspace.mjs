@@ -3,4 +3,4 @@ import fs from "node:fs";
 const [dir, source] = process.argv.slice(2);
 fs.rmSync(dir, { recursive: true, force: true });
 if (source) fs.cpSync(source, dir, { recursive: true });
-else fs.mkdirSync(dir);
+else fs.mkdirSync(dir, { recursive: true });

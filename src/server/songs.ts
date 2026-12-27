@@ -14,6 +14,7 @@ import {
 } from "../shared/api.js";
 import { StudioError } from "./errors.js";
 import { encodeDeckId, resolveInside } from "./paths.js";
+import type { DraftKey } from "./song-drafts.js";
 import { TMP_DIR } from "./workspace.js";
 
 const PROJECT_FILE = "project.yml";
@@ -113,6 +114,16 @@ async function readBytes(file: { absolute: string; relative: string }): Promise<
   return fs.readFile(file.absolute);
 }
 
+/** The recovery copy (US-62) of one song for one account. */
+export async function draftKey(root: string, id: string, user: string): Promise<DraftKey> {
+  const { relative } = await findSong(root, id);
+  return { workspace: await fs.realpath(root), song: relative, user };
+}
+
+export function checkSize(text: string): void {
+  if (Buffer.byteLength(text, "utf8") > SONG_MAX_BYTES) throw tooLarge();
+}
+
 const tooLarge = () => new StudioError(413, "PAYLOAD_TOO_LARGE", "A song can have at most 1 MB of text.");
 
 async function summarize(root: string, song: SongEntry): Promise<SongSummary> {
@@ -135,7 +146,7 @@ export async function listSongs(root: string): Promise<SongSummary[]> {
 }
 
 /** GET /api/songs/:id. A song with mistakes is returned with them, and is not changed. */
-export async function songDetail(root: string, id: string): Promise<SongDetail> {
+export async function songDetail(root: string, id: string): Promise<Omit<SongDetail, "draft">> {
   const song = await findSong(root, id);
   const file = await songFile(root, song);
   const bytes = await readBytes(file);
@@ -171,8 +182,8 @@ export async function createWorkspaceSong(root: string, { name, title }: CreateS
 
 /** PUT /api/songs/:id. Saves only a valid song, and only over the version it started from. */
 export async function saveSong(root: string, id: string, baseHash: string, text: string): Promise<string> {
+  checkSize(text);
   const bytes = Buffer.from(text, "utf8");
-  if (bytes.length > SONG_MAX_BYTES) throw tooLarge();
   const file = await songFile(root, await findSong(root, id));
   const { issues } = (await scoreEngine()).parse(text, file.relative);
   if (issues.length) throw invalid(issues);
