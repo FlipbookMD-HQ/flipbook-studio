@@ -216,12 +216,47 @@ export const patchDeck = (id: string, request: PatchDeckRequest) =>
 export const createDeck = (request: CreateDeckRequest) =>
   apiFetch("/api/decks", DeckDetailSchema, { method: "POST", body: JSON.stringify(request) });
 
+/**
+ * Studio makes a new launch token at every start. A page that was open meanwhile can read the new
+ * one from Studio's own page, so unsaved work in a song is not stuck (US-62). Returns whether there
+ * was a new one.
+ */
+async function refreshLaunchToken(): Promise<boolean> {
+  const meta = document.querySelector<HTMLMetaElement>(`meta[name="${TOKEN_META}"]`);
+  const page = await fetch("/", { cache: "no-store" });
+  if (!meta || !page.ok) return false;
+  const html = new DOMParser().parseFromString(await page.text(), "text/html");
+  const next = html.querySelector<HTMLMetaElement>(`meta[name="${TOKEN_META}"]`)?.content;
+  if (!next || next === meta.content) return false;
+  meta.content = next;
+  return true;
+}
+
+async function songFetch<T>(url: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+  try {
+    return await apiFetch(url, schema, init);
+  } catch (error) {
+    const refused = error instanceof ApiRequestError && error.error.code === "FORBIDDEN_ORIGIN";
+    if (!refused || !(await refreshLaunchToken())) throw error;
+    return apiFetch(url, schema, init);
+  }
+}
+
 const songUrl = (id: string) => `/api/songs/${encodeURIComponent(id)}`;
-export const getSong = (id: string) => apiFetch(songUrl(id), SongDetailSchema);
+export const getSong = (id: string) => songFetch(songUrl(id), SongDetailSchema);
 export const createSong = (request: CreateSongRequest) =>
   apiFetch("/api/songs", SongDetailSchema, { method: "POST", body: JSON.stringify(request) });
 export const saveSong = (id: string, baseHash: string, text: string) =>
-  apiFetch(songUrl(id), SaveSongResponseSchema, { method: "PUT", body: JSON.stringify({ baseHash, text }) });
+  songFetch(songUrl(id), SaveSongResponseSchema, { method: "PUT", body: JSON.stringify({ baseHash, text }) });
+export const putSongDraft = (id: string, baseHash: string, text: string) =>
+  songFetch(`${songUrl(id)}/draft`, z.undefined(), {
+    method: "PUT",
+    body: JSON.stringify({ baseHash, text }),
+    // Lets a small song's copy finish while the page closes. Browsers refuse larger ones.
+    keepalive: text.length < 30_000,
+  });
+export const deleteSongDraft = (id: string) =>
+  songFetch(`${songUrl(id)}/draft`, z.undefined(), { method: "DELETE" });
 
 export const previewSlide = (
   deckId: string,

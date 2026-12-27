@@ -4669,3 +4669,10 @@ a.button.primary:active,
 .transport p {
   margin: 0;
 }
+/* US-62: unsaved work. */
+.song-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 20px;
+}

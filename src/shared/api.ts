@@ -148,6 +148,15 @@ export const SongIssueSchema = z.object({
 });
 export type SongIssue = z.infer<typeof SongIssueSchema>;
 
+/** US-62: unsaved text, kept in case Studio or the browser stops. */
+export const SongDraftSchema = z.object({
+  /** The saved file that the text started from. */
+  baseHash: z.string().regex(/^[0-9a-f]{64}$/),
+  text: z.string(),
+  savedAt: z.iso.datetime(),
+});
+export type SongDraft = z.infer<typeof SongDraftSchema>;
+
 export const SongDetailSchema = z.object({
   song: SongSummarySchema.pick({ id: true, path: true, kind: true, title: true }).extend({
     file: z.string(),
@@ -155,6 +164,8 @@ export const SongDetailSchema = z.object({
   text: z.string(),
   hash: z.string(),
   issues: z.array(SongIssueSchema),
+  /** Only the user's own copy, and only when it differs from the file. */
+  draft: SongDraftSchema.nullable(),
 });
 export type SongDetail = z.infer<typeof SongDetailSchema>;
 

@@ -76,7 +76,9 @@ test("warns before leaving unsaved changes, and never saves over another program
   const theirs = `${await readFile(file, "utf8")}# from another program\n`;
   await writeFile(file, theirs);
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("alert")).toContainText("changed outside Studio");
+  const conflict = page.getByRole("dialog", { name: "Changed on disk" });
+  await expect(conflict.getByTestId("disk-version")).toContainText("# from another program");
+  await conflict.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByTestId("save-state")).toHaveText("Not saved");
   expect(await readFile(file, "utf8")).toBe(theirs);
   await page.getByRole("link", { name: "Flipbook Studio home" }).click();
@@ -141,6 +143,8 @@ test("plays, jumps, repeats, changes the tempo while playing, and stops", async 
   expect(await now()).toBe(0);
   await position.press("ArrowRight");
   await expect(page.getByTestId("song-position")).toContainText("Bar 1, beat 2");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("save-state")).toHaveText("Saved");
 });
 
 test("says why there is no sound, and still edits", async ({ page }) => {
