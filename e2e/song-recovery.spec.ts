@@ -1,46 +1,15 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { cp, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { ownStudio } from "./own-studio";
 
 // US-62: nothing the user made is lost. This Studio has its own server, because it is stopped here.
 
-const PORT = 4426;
-const STUDIO = `http://127.0.0.1:${PORT}/`;
-const WORKSPACE = path.resolve(".e2e-songs-recovery");
-const CONFIG = path.resolve(".e2e-config", String(PORT));
-const FILE = path.join(WORKSPACE, "my-song/track.score.yml");
-let server: ChildProcess;
+const studio = ownStudio(4426);
+const { url: STUDIO, start, crash } = studio;
+const FILE = path.join(studio.workspace, "my-song/track.score.yml");
 
-async function start() {
-  server = spawn(
-    process.execPath,
-    ["bin/flipbook-studio.js", WORKSPACE, "--no-open", "--port", String(PORT)],
-    { env: { ...process.env, FLIPBOOK_HOME: "fixtures/library", FLIPBOOK_STUDIO_CONFIG_DIR: CONFIG } },
-  );
-  await expect
-    .poll(
-      () =>
-        fetch(STUDIO)
-          .then((r) => r.ok)
-          .catch(() => false),
-      { timeout: 10_000 },
-    )
-    .toBe(true);
-}
-/** Like a crash: Studio gets no chance to tidy up. */
-async function crash() {
-  const gone = new Promise((resolve) => server.once("exit", resolve));
-  server.kill("SIGKILL");
-  await gone;
-}
-
-test.beforeEach(async () => {
-  await rm(CONFIG, { recursive: true, force: true });
-  await rm(WORKSPACE, { recursive: true, force: true });
-  await cp("fixtures/songs", WORKSPACE, { recursive: true });
-  await start();
-});
+test.beforeEach(studio.fresh);
 test.afterEach(crash);
 
 const open = async (page: Page) => {
@@ -48,8 +17,8 @@ const open = async (page: Page) => {
   await page.getByRole("link", { name: "Morning song" }).click();
 };
 const setSeed = async (page: Page, seed: string) => {
-  await page.getByLabel("Seed").fill(seed);
-  await page.getByLabel("Seed").press("Enter");
+  await page.getByLabel("Seed", { exact: true }).fill(seed);
+  await page.getByLabel("Seed", { exact: true }).press("Enter");
 };
 const state = (page: Page) => page.getByTestId("save-state");
 const copied = (page: Page) =>
@@ -59,8 +28,8 @@ test("undo and redo bring back the song and its sound", async ({ page }) => {
   await open(page);
   const sound = page.getByLabel("Position");
   await expect(sound).toHaveAttribute("max", "8");
-  await page.getByLabel("Length").fill("4");
-  await page.getByLabel("Length").press("Enter");
+  await page.getByLabel("Length seconds").fill("4");
+  await page.getByLabel("Length seconds").press("Enter");
   await expect(sound).toHaveAttribute("max", "4");
   await page.getByLabel("Scale").selectOption("dorian");
 
@@ -68,7 +37,7 @@ test("undo and redo bring back the song and its sound", async ({ page }) => {
   await page.keyboard.press("ControlOrMeta+z");
   await expect(page.getByLabel("Scale")).toHaveValue("minor_pentatonic");
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(page.getByLabel("Length")).toHaveValue("8");
+  await expect(page.getByLabel("Length seconds")).toHaveValue("8");
   await expect(sound).toHaveAttribute("max", "8");
   await expect(state(page)).toHaveText("Saved");
   await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
@@ -76,16 +45,16 @@ test("undo and redo bring back the song and its sound", async ({ page }) => {
   await expect(sound).toHaveAttribute("max", "4");
 
   // While typing, undo belongs to the field.
-  await page.getByLabel("Seed").pressSequentially("5");
+  await page.getByLabel("Seed", { exact: true }).pressSequentially("5");
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(page.getByLabel("Length")).toHaveValue("4");
-  await page.getByLabel("Seed").press("Escape");
+  await expect(page.getByLabel("Length seconds")).toHaveValue("4");
+  await page.getByLabel("Seed", { exact: true }).press("Escape");
 
   // After a save, undo makes the song unsaved again.
   await page.getByRole("button", { name: "Save" }).click();
   await expect(state(page)).toHaveText("Saved");
   await page.getByRole("button", { name: "Undo" }).click();
-  await expect(page.getByLabel("Length")).toHaveValue("8");
+  await expect(page.getByLabel("Length seconds")).toHaveValue("8");
   await expect(state(page)).toHaveText("Not saved");
 });
 
@@ -104,14 +73,14 @@ test("offers unsaved work after Studio stops suddenly", async ({ page, context }
   await expect(again.getByRole("heading", { level: 1 })).toHaveText("You have unsaved work in this song");
   expect(await readFile(FILE, "utf8")).toBe(before);
   await again.getByRole("button", { name: "Restore my work" }).click();
-  await expect(again.getByLabel("Seed")).toHaveValue("31");
+  await expect(again.getByLabel("Seed", { exact: true })).toHaveValue("31");
   await expect(state(again)).toHaveText("Not saved");
   await again.getByRole("button", { name: "Save" }).click();
   await expect(state(again)).toHaveText("Saved");
   expect(await readFile(FILE, "utf8")).toBe(before.replace("seed:   7 ", "seed:   31 "));
 
   await open(again);
-  await expect(again.getByLabel("Seed")).toHaveValue("31");
+  await expect(again.getByLabel("Seed", { exact: true })).toHaveValue("31");
 });
 
 test("discards unsaved work when asked", async ({ page }) => {
@@ -122,9 +91,9 @@ test("discards unsaved work when asked", async ({ page }) => {
   await copy;
   await open(page);
   await page.getByRole("button", { name: "Discard my work" }).click();
-  await expect(page.getByLabel("Seed")).toHaveValue("7");
+  await expect(page.getByLabel("Seed", { exact: true })).toHaveValue("7");
   await open(page);
-  await expect(page.getByLabel("Seed")).toHaveValue("7");
+  await expect(page.getByLabel("Seed", { exact: true })).toHaveValue("7");
 });
 
 test("shows both versions when the file changed as well", async ({ page }) => {
@@ -169,7 +138,7 @@ test("two tabs: the second save asks, and either version can win", async ({ page
   await open(page);
   const other = await context.newPage();
   await open(other);
-  await expect(other.getByLabel("Seed")).toHaveValue("7");
+  await expect(other.getByLabel("Seed", { exact: true })).toHaveValue("7");
   await setSeed(page, "11");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(state(page)).toHaveText("Saved");
@@ -180,11 +149,11 @@ test("two tabs: the second save asks, and either version can win", async ({ page
   await expect(conflict.getByTestId("disk-version")).toContainText("seed:   11");
   await expect(conflict.getByTestId("local-version")).toContainText("seed:   22");
   await conflict.getByRole("button", { name: "Use the version on disk" }).click();
-  await expect(other.getByLabel("Seed")).toHaveValue("11");
+  await expect(other.getByLabel("Seed", { exact: true })).toHaveValue("11");
   await expect(state(other)).toHaveText("Saved");
   // Nothing is lost by choosing: undo has the other version.
   await other.getByRole("button", { name: "Undo" }).click();
-  await expect(other.getByLabel("Seed")).toHaveValue("22");
+  await expect(other.getByLabel("Seed", { exact: true })).toHaveValue("22");
   await other.getByRole("button", { name: "Save" }).click();
   await expect(state(other)).toHaveText("Saved");
 
@@ -216,5 +185,5 @@ test("asks before the page closes with unsaved work", async ({ page }) => {
   const dialog = await asked;
   expect(dialog.type()).toBe("beforeunload");
   await dialog.dismiss();
-  await expect(page.getByLabel("Seed")).toHaveValue("31");
+  await expect(page.getByLabel("Seed", { exact: true })).toHaveValue("31");
 });

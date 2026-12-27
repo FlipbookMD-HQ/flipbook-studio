@@ -11,7 +11,7 @@ export type SongValue = string | number | boolean | SongValue[] | { [key: string
 /** Where a new field goes: after the closest earlier one in its list that the file already has. */
 const ORDERS: readonly (readonly string[])[] = [
   ["version", "seed", "duration", "beatsPerBar", "scale", "tempo", "sounds", "parts"],
-  ["id", "sound", "gain", "pan", "from", "to", "rhythm", "melody"],
+  ["id", "sound", "gain", "pan", "mute", "seed", "seedName", "from", "to", "blocks", "rhythm", "melody"],
 ];
 
 /** Text that YAML would read as something else than text. */
@@ -133,14 +133,53 @@ export function setInSong(text: string, path: SongPath, value: SongValue): strin
   } else {
     throw new Error(`There is no place for ${path.join(".")} in this song.`);
   }
-  const next = apply(own, edit);
-  // Prove that only the chosen value changed, so a rare style can never damage a song silently.
-  // Through JSON, so that values shared with aliases become separate ones.
+  return proven(text, apply(own, edit), path, (holder) => (holder[key] = value));
+}
+
+/** What the file says at a path, before Score fills in defaults and turns notes into numbers. */
+export const valueAt = (text: string, path: SongPath): SongValue =>
+  path.reduce<unknown>((at, step) => (at as Fields)[step], read(text).toJS()) as SongValue;
+
+/** Removes a field from a group, with its line and the comment on it. */
+export function removeFromSong(text: string, path: SongPath): string {
+  const own = unshare(text, path);
+  const map = read(own).getIn(path.slice(0, -1), true);
+  const key = path.at(-1)!;
+  const pairs = isMap(map) ? (map.items as Pair[]) : [];
+  const index = pairs.findIndex((pair) => keyOf(pair) === key);
+  if (!isMap(map) || index < 0) throw new Error(`There is no ${path.join(".")} in this song.`);
+  const startOf = (pair: Pair) => rangeOf(pair.key as Node)[0];
+  const [before, pair, after] = [pairs[index - 1], pairs[index]!, pairs[index + 1]];
+  let [from, to] = [startOf(pair), endOf(pair)];
+  let rest = "";
+  if (!before && !after) {
+    [from, to] = rangeOf(map);
+    rest = "{}" + own.slice(from, to).match(/\s*$/)![0];
+  } else if (!before) {
+    to = startOf(after!);
+  } else if (map.flow) {
+    from = endOf(before);
+  } else {
+    // Whole lines, with the line break before them.
+    from = own.lastIndexOf("\n", from - 1);
+    if (own[from - 1] === "\r") from--;
+    to = own.slice(0, to).trimEnd().length;
+    const line = /[^\r\n]*/y;
+    line.lastIndex = to;
+    to += line.exec(own)![0].length;
+  }
+  return proven(text, apply(own, { from, to, text: rest }), path, (holder) => delete holder[key]);
+}
+
+type Fields = Record<string | number, SongValue>;
+
+/**
+ * Proves that only the chosen value changed, so a rare style can never damage a song silently.
+ * Goes through JSON, so that values shared with aliases become separate ones.
+ */
+function proven(text: string, next: string, path: SongPath, change: (holder: Fields) => void): string {
   const expected = JSON.parse(JSON.stringify(read(text).toJS())) as SongValue;
-  const holder = path
-    .slice(0, -1)
-    .reduce<unknown>((at, step) => (at as Record<string, unknown>)[step], expected);
-  (holder as Record<string | number, SongValue>)[key] = value;
+  change(path.slice(0, -1).reduce<unknown>((at, step) => (at as Fields)[step], expected) as Fields);
   if (canonical(read(next).toJS() as SongValue) !== canonical(expected)) {
     throw new Error(`${path.join(".")} could not be changed safely in this file.`);
   }

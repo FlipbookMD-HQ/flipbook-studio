@@ -54,6 +54,26 @@ describe("the song document", () => {
     expect(seed(doc)).toBe(10);
   });
 
+  it("keeps every seed that a part had, through undo and other changes", () => {
+    const doc = new SongDocument(SONG);
+    const tried = () => doc.getState().tried.get("lead");
+    const path = ["parts", 0, "seed"];
+    expect(tried()).toEqual([7]);
+    doc.set(path, 11);
+    doc.set(path, 12);
+    doc.undo();
+    doc.undo();
+    expect(tried()).toEqual([12, 11, 7]);
+    doc.set(path, 11);
+    doc.set(["seed"], 8);
+    expect(tried()).toEqual([12, 11, 7]);
+    // Without its own seed, the part follows the song again.
+    expect(doc.remove(path)).toBeNull();
+    expect(doc.getState().score.parts[0]).not.toHaveProperty("seed");
+    expect(tried()).toEqual([8, 12, 11, 7]);
+    expect(doc.remove(path)).toContain("no parts.0.seed");
+  });
+
   it("makes no step out of a mistake or of nothing", () => {
     const doc = new SongDocument(SONG);
     expect(doc.set(["duration"], 99)).toContain("60");

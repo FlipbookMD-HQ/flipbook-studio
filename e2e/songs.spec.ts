@@ -44,8 +44,8 @@ test("keeps comments and spacing, and saves a number still being typed with the 
   const before = await readFile(file, "utf8");
   await page.goto(STUDIO);
   await page.getByRole("link", { name: "Morning song" }).click();
-  await page.getByLabel("Seed").fill("12");
-  await page.getByLabel("Seed").press("ControlOrMeta+s");
+  await page.getByLabel("Seed", { exact: true }).fill("12");
+  await page.getByLabel("Seed", { exact: true }).press("ControlOrMeta+s");
   await expect(page.getByTestId("save-state")).toHaveText("Saved");
   await expect.poll(() => readFile(file, "utf8")).toBe(before.replace("seed:   7 ", "seed:   12 "));
 });
@@ -53,12 +53,12 @@ test("keeps comments and spacing, and saves a number still being typed with the 
 test("explains a value it cannot use and keeps the last good one", async ({ page }) => {
   await page.goto(STUDIO);
   await page.getByRole("link", { name: "Morning song" }).click();
-  await page.getByLabel("Length").fill("90");
-  await page.getByLabel("Length").press("Enter");
+  await page.getByLabel("Length seconds").fill("90");
+  await page.getByLabel("Length seconds").press("Enter");
   await expect(page.getByRole("alert")).toContainText("at most 60");
   await expect(page.getByTestId("save-state")).toHaveText("Saved");
-  await page.getByLabel("Length").press("Escape");
-  await expect(page.getByLabel("Length")).toHaveValue("8");
+  await page.getByLabel("Length seconds").press("Escape");
+  await expect(page.getByLabel("Length seconds")).toHaveValue("8");
 });
 
 test("does not flatten a song that changes its tempo", async ({ page }) => {
@@ -71,8 +71,8 @@ test("warns before leaving unsaved changes, and never saves over another program
   const file = path.join(WORKSPACE, "my-song/track.score.yml");
   await page.goto(STUDIO);
   await page.getByRole("link", { name: "Morning song" }).click();
-  await page.getByLabel("Seed").fill("5");
-  await page.getByLabel("Seed").press("Enter");
+  await page.getByLabel("Seed", { exact: true }).fill("5");
+  await page.getByLabel("Seed", { exact: true }).press("Enter");
   const theirs = `${await readFile(file, "utf8")}# from another program\n`;
   await writeFile(file, theirs);
   await page.getByRole("button", { name: "Save" }).click();
@@ -84,7 +84,7 @@ test("warns before leaving unsaved changes, and never saves over another program
   await page.getByRole("link", { name: "Flipbook Studio home" }).click();
   await expect(page.getByRole("dialog", { name: "Unsaved changes" })).toBeVisible();
   await page.getByRole("button", { name: "Stay" }).click();
-  await expect(page.getByLabel("Seed")).toHaveValue("5");
+  await expect(page.getByLabel("Seed", { exact: true })).toHaveValue("5");
 });
 
 test("shows the line of a mistake, and opens the song once it is fixed", async ({ page }) => {
@@ -97,7 +97,7 @@ test("shows the line of a mistake, and opens the song once it is fixed", async (
   await expect(broken).toContainText("duration: 90");
   expect(await readFile(file, "utf8")).toBe(before);
   await writeFile(file, before.replace("duration: 90", "duration: 9"));
-  await expect(page.getByLabel("Length")).toHaveValue("9");
+  await expect(page.getByLabel("Length seconds")).toHaveValue("9");
 });
 
 test("plays, jumps, repeats, changes the tempo while playing, and stops", async ({ page }) => {
@@ -159,7 +159,7 @@ test("says why there is no sound, and still edits", async ({ page }) => {
   await page.getByTestId("song-card").filter({ hasText: "band" }).getByRole("link").click();
   await page.getByRole("button", { name: "Play" }).click();
   await expect(page.getByRole("alert")).toContainText("could not start the sound");
-  await page.getByLabel("Seed").fill("77");
-  await page.getByLabel("Seed").press("Enter");
+  await page.getByLabel("Seed", { exact: true }).fill("77");
+  await page.getByLabel("Seed", { exact: true }).press("Enter");
   await expect(page.getByTestId("save-state")).toHaveText("Not saved");
 });

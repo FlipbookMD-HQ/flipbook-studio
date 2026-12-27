@@ -13,14 +13,11 @@ function precise(seconds: number): string {
   return `${Math.floor(tenths / 600)}:${String(Math.floor(tenths / 10) % 60).padStart(2, "0")}.${tenths % 10}`;
 }
 
-/** US-80: plays the song, also while it is being changed. */
-export function Transport({ text, beatsPerBar }: { text: string; beatsPerBar: number }) {
+/** A player that follows the song's text, and what keeps its newest version from being heard. */
+export function useSongPlayer(text: string): { player: Player; problem: SongIssue | null } {
   const [player] = useState(() => new Player());
   const client = useRef<SoundClient | null>(null);
   const [problem, setProblem] = useState<SongIssue | null>(null);
-  const [silent, setSilent] = useState(false);
-  const state = useSyncExternalStore(player.subscribe, () => player.state);
-  const sound = useSyncExternalStore(player.subscribe, () => player.sound);
 
   useEffect(() => {
     client.current = new SoundClient({
@@ -40,6 +37,22 @@ export function Transport({ text, beatsPerBar }: { text: string; beatsPerBar: nu
     };
   }, [player]);
   useEffect(() => client.current?.load(text), [text]);
+  return { player, problem };
+}
+
+/** US-80: plays the song, also while it is being changed. */
+export function Transport({
+  player,
+  problem,
+  beatsPerBar,
+}: {
+  player: Player;
+  problem: SongIssue | null;
+  beatsPerBar: number;
+}) {
+  const [silent, setSilent] = useState(false);
+  const state = useSyncExternalStore(player.subscribe, () => player.state);
+  const sound = useSyncExternalStore(player.subscribe, () => player.sound);
 
   // The range is kept in bars, so it stays on the same music when the tempo changes.
   const [repeat, setRepeat] = useState(false);
