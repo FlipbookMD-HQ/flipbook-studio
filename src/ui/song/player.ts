@@ -69,6 +69,11 @@ function convert(points: { beat: number; time: number }[], from: "beat" | "time"
   return size > 0 ? a[to] + ((value - a[from]) / size) * (b[to] - a[to]) : a[to];
 }
 export const beatAt = (sound: SongSound, time: number) => convert(beatPoints(sound), "time", time);
+/** The same as `beatAt`, for many times. */
+export function beatsOf(sound: SongSound): (time: number) => number {
+  const points = beatPoints(sound);
+  return (time) => convert(points, "time", time);
+}
 export const timeAt = (sound: SongSound, beat: number) =>
   beat >= sound.endBeat ? sound.duration : convert(beatPoints(sound), "beat", beat);
 

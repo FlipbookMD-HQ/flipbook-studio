@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { parseScore } from "@flipbook-md/score/browser";
-import { inline, setInSong, type SongValue } from "../src/ui/song/edit.js";
+import { inline, removeFromSong, setInSong, valueAt, type SongValue } from "../src/ui/song/edit.js";
 
 const fixture = (name: string) => fs.readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
 const MINE = fixture("songs/my-song/track.score.yml");
@@ -153,4 +153,45 @@ it("writes values that YAML reads back the same", () => {
     ["x", { a: [1, "~"] }],
   ];
   for (const value of values) expect(parse(`k: ${inline(value as SongValue)}`)).toEqual({ k: value });
+});
+
+describe("removeFromSong", () => {
+  const block = "parts:\n  - id: a   # tune\n    # why\n    seed: 4   # nice\n    gain: 1\n";
+  it.each<[string, string, (string | number)[], string]>([
+    ["a line and its comment", block, ["parts", 0, "seed"], block.replace("    seed: 4   # nice\n", "")],
+    ["the last line", block, ["parts", 0, "gain"], block.replace("    gain: 1\n", "")],
+    ["the last line without a line break", "a: 1\nb: 2", ["b"], "a: 1"],
+    [
+      "the first field of a list item",
+      block,
+      ["parts", 0, "id"],
+      "parts:\n  - seed: 4   # nice\n    gain: 1\n",
+    ],
+    ["the first of a one-line group", "a: { b: 1, c: 2 } # x\n", ["a", "b"], "a: { c: 2 } # x\n"],
+    ["the last of a one-line group", "a: { b: 1, c: 2 } # x\n", ["a", "c"], "a: { b: 1 } # x\n"],
+    ["the only field", "a:\n  b: 1\nc: 2\n", ["a", "b"], "a:\n  {}\nc: 2\n"],
+    ["a group", "a: 1\nb:\n  c: 2\n\nd: 3\n", ["b"], "a: 1\n\nd: 3\n"],
+    ["a line of a Windows file", "a: 1\r\nb: 2\r\nc: 3\r\n", ["b"], "a: 1\r\nc: 3\r\n"],
+  ])("removes %s", (_name, text, path, after) => {
+    expect(removeFromSong(text, path)).toBe(after);
+  });
+
+  it("changes only the chosen place of a shared group", () => {
+    const next = removeFromSong("a: &x { b: 1, c: 2 }\nd: *x\n", ["d", "c"]);
+    expect(parse(next)).toEqual({ a: { b: 1, c: 2 }, d: { b: 1 } });
+  });
+
+  it("refuses what is not there", () => {
+    expect(() => removeFromSong("a: { b: 1 }", ["a", "c"])).toThrow("no a.c");
+  });
+
+  it("takes back what setInSong added", () => {
+    const more = setInSong(MINE, ["parts", 0, "seed"], 12);
+    expect(more).toContain("seed: 12");
+    expect(removeFromSong(more, ["parts", 0, "seed"])).toBe(MINE);
+  });
+});
+
+it("reads what the file says", () => {
+  expect(valueAt("a: [{ b: [Bb3, C4] }]", ["a", 0, "b"])).toEqual(["Bb3", "C4"]);
 });

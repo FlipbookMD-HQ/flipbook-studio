@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { MODES, parseScore } from "@flipbook-md/score/browser";
@@ -8,14 +8,15 @@ import type { ApiError, SongDetail, SongDraft, SongIssue } from "../../shared/ap
 import { SongDocument } from "../song/document";
 import type { SongPath, SongValue } from "../song/edit";
 import { SongSaver, type SongServer } from "../song/saving";
-import { Transport } from "../song/Transport";
+import { NumberField } from "../song/fields";
+import { PartEditor } from "../song/PartEditor";
+import { noteName } from "../song/pitch";
+import { Transport, useSongPlayer } from "../song/Transport";
 import { undoShortcut } from "../undo";
 import { VersionsDialog } from "./ConflictDialog";
 import { ErrorNotice, Shell } from "./Shell";
 import { clock } from "./SongList";
 
-const LETTERS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-const noteName = (pitch: number) => `${LETTERS[pitch % 12]}${Math.floor(pitch / 12) - 1}`;
 /** From A0 to C6: lower or higher scales leave no room for the parts. */
 const ROOTS = Array.from({ length: 64 }, (_, i) => i + 21);
 /** How often a song with a mistake is read again, so a fix in another program shows by itself. */
@@ -224,7 +225,7 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
         { text: restored ?? detail.text, copied: restored },
       ),
   );
-  const { text, score, canUndo, canRedo } = useSyncExternalStore(doc.subscribe, doc.getState);
+  const { text, score, canUndo, canRedo, tried } = useSyncExternalStore(doc.subscribe, doc.getState);
   const { saved, saving, away, conflict, error } = useSyncExternalStore(saver.subscribe, saver.getState);
   const dirty = text !== saved.text;
 
@@ -265,6 +266,13 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [doc, saver, readOnly]);
+
+  const { player, problem } = useSongPlayer(text);
+  const [selected, setSelected] = useState<string | null>(null);
+  const index = Math.max(
+    0,
+    score.parts.findIndex((part) => part.id === selected),
+  );
 
   const change = (path: SongPath, value: SongValue) => doc.set(path, value);
 
@@ -317,7 +325,7 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
       </p>
       {error ? <ErrorNotice error={error} onDismiss={() => saver.dismiss()} /> : null}
       {conflict ? <SongConflict id={song.id} doc={doc} saver={saver} /> : null}
-      <Transport text={text} beatsPerBar={score.beatsPerBar} />
+      <Transport player={player} problem={problem} beatsPerBar={score.beatsPerBar} />
       <fieldset className="song-settings" disabled={readOnly}>
         <legend>Song</legend>
         <NumberField
@@ -378,81 +386,34 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
       <section aria-labelledby="parts-title">
         <h2 id="parts-title">Parts</h2>
         <ul className="song-parts">
-          {score.parts.map((part) => (
+          {score.parts.map((part, i) => (
             <li key={part.id} data-testid="song-part">
-              <strong>{part.id}</strong>
-              <span className="muted">
-                {part.sound} · {part.rhythm.rule} rhythm · {part.melody.rule} melody
-              </span>
+              <button
+                type="button"
+                className="part-button"
+                aria-pressed={i === index}
+                onClick={() => setSelected(part.id)}
+              >
+                <strong>{part.id}</strong>
+                <span className="muted">
+                  {part.sound} · {part.rhythm.rule} rhythm · {part.melody.rule} melody
+                  {part.mute ? " · muted" : ""}
+                </span>
+              </button>
             </li>
           ))}
         </ul>
       </section>
-    </Shell>
-  );
-}
-
-/** A number that changes the song when it is finished: on Enter, on leaving it, or with its arrows. */
-function NumberField({
-  label,
-  unit,
-  hint,
-  value,
-  onChange,
-}: {
-  label: string;
-  unit?: string;
-  hint?: string;
-  value: number;
-  /** Returns why the value was refused, or null. */
-  onChange: (value: number) => string | null;
-}) {
-  const id = useId();
-  const [draft, setDraft] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-
-  function finish() {
-    if (draft === null) return;
-    const next = draft.trim() === "" ? NaN : Number(draft);
-    const refused = next === value ? null : Number.isFinite(next) ? onChange(next) : "Type a number.";
-    setProblem(refused);
-    if (!refused) setDraft(null);
-  }
-
-  return (
-    <div className="field">
-      <label htmlFor={id}>
-        {label}
-        {unit ? <small className="hint"> {unit}</small> : null}
-      </label>
-      <input
-        id={id}
-        inputMode="decimal"
-        value={draft ?? String(value)}
-        aria-invalid={Boolean(problem)}
-        aria-describedby={problem || hint ? `${id}-note` : undefined}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={finish}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") finish();
-          // Save the number that is being typed too.
-          if (event.key.toLowerCase() === "s" && (event.metaKey || event.ctrlKey)) event.currentTarget.blur();
-          if (event.key === "Escape") {
-            setDraft(null);
-            setProblem(null);
-          }
-        }}
-        data-typing={draft === null ? undefined : ""}
+      <PartEditor
+        key={score.parts[index]!.id}
+        doc={doc}
+        score={score}
+        text={text}
+        index={index}
+        tried={tried.get(score.parts[index]!.id) ?? []}
+        player={player}
+        readOnly={readOnly}
       />
-      {problem ? (
-        <small id={`${id}-note`} className="field-error" role="alert">
-          {problem}
-        </small>
-      ) : hint ? (
-        <small id={`${id}-note`} className="hint">
-          {hint}
-        </small>
-      ) : null}
-    </div>
+    </Shell>
   );
 }

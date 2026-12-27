@@ -53,6 +53,24 @@ describe("the sound maker", () => {
     expect(await load(shared.replace("seed: 1", "seed: 2"))).toMatchObject({ made: ["a", "b", "c"] });
   });
 
+  it("sends the engine's notes, and keeps a muted part ready but silent", async () => {
+    const { load } = setup();
+    const before = ((await load(SONG)).answer as { sound: SongSound }).sound;
+    expect(before.notes).toEqual(real.plan(real.parse(SONG).score!).notes);
+    const { made, answer } = await load(SONG.replace("id: a,", "id: a, mute: true,"));
+    const after = (answer as { sound: SongSound }).sound;
+    expect(made).toEqual([]);
+    expect(after.parts[0]).toMatchObject({ id: "a", gain: 0 });
+    expect(after.notes).toEqual(before.notes);
+    expect(after.peak).not.toBe(before.peak);
+  });
+
+  it("makes only the part with a new seed", async () => {
+    const { load } = setup();
+    await load(SONG);
+    expect(await load(SONG.replace("id: c,", "id: c, seed: 5,"))).toMatchObject({ made: ["c"], sent: ["c"] });
+  });
+
   it("makes nothing for volume and position, but works out the new level", async () => {
     const { load } = setup();
     const before = (await load(SONG)).answer as { sound: SongSound };

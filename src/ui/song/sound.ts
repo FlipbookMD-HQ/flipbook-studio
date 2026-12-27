@@ -1,4 +1,11 @@
-import { type Engine, type Issue, type Score, ScoreError } from "@flipbook-md/score/browser";
+import {
+  type Engine,
+  type Issue,
+  type Note,
+  type Part,
+  type Score,
+  ScoreError,
+} from "@flipbook-md/score/browser";
 
 // US-80: turns a song into one sound per part, and makes only the parts that changed.
 // It runs in sound.worker.ts, because the engine's calls take a while and block.
@@ -24,6 +31,8 @@ export interface SongSound {
   beatTimes: number[];
   /** The beat where the song ends. */
   endBeat: number;
+  /** The notes of every part, also of muted ones, sorted by time. */
+  notes: Note[];
   parts: SongPart[];
   /** The loudest moment of the whole mix; 1 is the most that can be played. */
   peak: number;
@@ -57,9 +66,12 @@ function alone(score: Score, index: number): Score {
   return {
     ...score,
     sounds: { [part.sound]: score.sounds[part.sound]! },
-    parts: [{ ...part, gain: 1, pan: 0 }],
+    parts: [{ ...part, gain: 1, pan: 0, mute: false }],
   };
 }
+
+/** A muted part is kept ready, but not heard. */
+const placeOf = ({ id, gain, pan, mute }: Part) => ({ id, gain: mute ? 0 : gain, pan });
 
 /** The loudest moment of the mix, with the engine's own way of placing a part left and right. */
 export function loudest(parts: { gain: number; pan: number; samples: Float32Array }[]): number {
@@ -111,7 +123,7 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
     if (!parsed.score) return post({ type: "problem", version, issues: parsed.issues });
     const { score } = parsed;
     // Checks the song as a whole: together, its parts may be too much work.
-    const { beatTimes, endBeat } = engine.plan(score);
+    const { notes, beatTimes, endBeat } = engine.plan(score);
     current = score;
 
     const wanted = new Map(score.parts.map((part, i) => [part.id, JSON.stringify(alone(score, i))]));
@@ -136,17 +148,19 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
     if (version !== latest) return;
 
     const peak = loudest(
-      score.parts.map(({ id, gain, pan }) => ({ gain, pan, samples: made.get(wanted.get(id)!)! })),
+      score.parts.map((part) => ({ ...placeOf(part), samples: made.get(wanted.get(part.id)!)! })),
     );
     // Copies, because this side keeps its own to work out the next mix.
-    const parts = score.parts.map(({ id, gain, pan }): SongPart => {
-      const key = wanted.get(id)!;
-      return sent.get(id) === key ? { id, gain, pan } : { id, gain, pan, samples: made.get(key)!.slice() };
+    const parts = score.parts.map((part): SongPart => {
+      const key = wanted.get(part.id)!;
+      return sent.get(part.id) === key
+        ? placeOf(part)
+        : { ...placeOf(part), samples: made.get(key)!.slice() };
     });
     sent = wanted;
     const { duration } = score;
     post(
-      { type: "sound", version, sound: { duration, beatTimes, endBeat, parts, peak } },
+      { type: "sound", version, sound: { duration, beatTimes, endBeat, notes, parts, peak } },
       parts.flatMap(({ samples }) => (samples ? [samples.buffer] : [])),
     );
   }

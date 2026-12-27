@@ -1,5 +1,5 @@
 import { parseScore, type Score } from "@flipbook-md/score/browser";
-import { setInSong, type SongPath, type SongValue } from "./edit";
+import { removeFromSong, setInSong, type SongPath, type SongValue } from "./edit";
 
 /** Steps that can be undone. A song is a few kilobytes of text, so they are kept whole. */
 const MOST_STEPS = 200;
@@ -10,6 +10,17 @@ export interface SongState {
   score: Score;
   canUndo: boolean;
   canRedo: boolean;
+  /** Every seed that each part had since the song was opened, the newest first. */
+  tried: ReadonlyMap<string, readonly number[]>;
+}
+
+/** US-81: a seed that was tried stays within reach, also after Undo and other changes. */
+function addSeeds(tried: SongState["tried"], { parts, seed }: Score): SongState["tried"] {
+  const missing = parts.filter((part) => !tried.get(part.id)?.includes(part.seed ?? seed));
+  if (!missing.length) return tried;
+  const next = new Map(tried);
+  for (const part of missing) next.set(part.id, [part.seed ?? seed, ...(tried.get(part.id) ?? [])]);
+  return next;
 }
 
 /** US-62: the open song, with every earlier text to go back to. */
@@ -24,7 +35,7 @@ export class SongDocument {
   constructor(text: string) {
     const { score } = parseScore(text);
     if (!score) throw new Error("A song with a mistake cannot be edited.");
-    this.#state = { text, score, canUndo: false, canRedo: false };
+    this.#state = { text, score, canUndo: false, canRedo: false, tried: addSeeds(new Map(), score) };
   }
 
   readonly getState = (): SongState => this.#state;
@@ -38,8 +49,17 @@ export class SongDocument {
    * give every new drag of a control its own name.
    */
   set(path: SongPath, value: SongValue, drag: string | null = null): string | null {
+    return this.#edit(() => setInSong(this.#state.text, path, value), drag);
+  }
+
+  /** Removes a field, so its default counts again. Returns why it cannot, or null. */
+  remove(path: SongPath): string | null {
+    return this.#edit(() => removeFromSong(this.#state.text, path), null);
+  }
+
+  #edit(next: () => string, drag: string | null): string | null {
     try {
-      return this.replace(setInSong(this.#state.text, path, value), drag);
+      return this.replace(next(), drag);
     } catch (error) {
       return (error as Error).message;
     }
@@ -76,7 +96,13 @@ export class SongDocument {
   }
 
   #show(text: string, score: Score) {
-    this.#state = { text, score, canUndo: this.#undo.length > 0, canRedo: this.#redo.length > 0 };
+    this.#state = {
+      text,
+      score,
+      canUndo: this.#undo.length > 0,
+      canRedo: this.#redo.length > 0,
+      tried: addSeeds(this.#state.tried, score),
+    };
     for (const listener of this.#listeners) listener();
   }
 }
