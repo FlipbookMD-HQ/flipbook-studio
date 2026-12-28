@@ -7,6 +7,8 @@ import * as arrange from "../src/ui/song/blocks.js";
 import { SongDocument } from "../src/ui/song/document.js";
 import { copyInSong, removeItemFromSong } from "../src/ui/song/edit.js";
 import * as parts from "../src/ui/song/parts.js";
+import { beatsOf } from "../src/ui/song/player.js";
+import type { SongSound } from "../src/ui/song/sound.js";
 
 // US-65: blocks on the timeline, and the list of parts.
 
@@ -26,6 +28,19 @@ const heard = (text: string) => {
   const score = scoreOf(text);
   return new Map(score.parts.map(({ id }) => [id, engine.renderPart(score, id)]));
 };
+
+it.each([
+  ["steady", MINE, true],
+  ["changing", CHANGES, false],
+])("puts every beat of a %s tempo at the engine's time", (_, text, steady) => {
+  const score = scoreOf(text);
+  const { beatTimes, endBeat } = engine.plan(score);
+  const beatAt = beatsOf({ beatTimes, endBeat, duration: score.duration } as SongSound);
+  expect(beatTimes.length).toBeGreaterThan(8);
+  beatTimes.forEach((time, beat) => expect(beatAt(time)).toBeCloseTo(beat, 6));
+  const lengths = beatTimes.slice(1).map((time, i) => time - beatTimes[i]!);
+  expect(Math.max(...lengths) - Math.min(...lengths) < 1e-6).toBe(steady);
+});
 
 describe("blocks", () => {
   const three = [
