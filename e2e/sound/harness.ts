@@ -1,3 +1,4 @@
+import { parseScore } from "@flipbook-md/score/browser";
 import { Player } from "../../src/ui/song/player";
 import { SoundClient } from "../../src/ui/song/sound-client";
 import type { SongSound } from "../../src/ui/song/sound";
@@ -56,9 +57,35 @@ async function record({ text, seconds, from = 0, repeat, then }: Options): Promi
   return [toBase64(audio.getChannelData(0)), toBase64(audio.getChannelData(1))];
 }
 
+/** US-63: the last of some sounds for a note, each tried 0.1 seconds after the one before it. */
+async function tryNotes(text: string, names: string[], pitch: number): Promise<string> {
+  const client = new SoundClient({ sound: () => {}, problem: () => {} });
+  const score = parseScore(text).score!;
+  const context = new OfflineAudioContext(1, RATE, RATE);
+  const player = new Player(() => context);
+  const notes = [];
+  for (const name of names) {
+    const { samples } = await client.note({ name, sound: score.sounds[name]!, pitch, hold: 0.5, score });
+    notes.push(samples!);
+  }
+  await player.audition(notes[0]!);
+  for (const [i, note] of notes.entries()) {
+    if (!i) continue;
+    void context.suspend(i * 0.1).then(async () => {
+      await player.audition(note);
+      return context.resume();
+    });
+  }
+  const audio = await context.startRendering();
+  client.close();
+  return toBase64(audio.getChannelData(0));
+}
+
 declare global {
   interface Window {
+    tryNotes: typeof tryNotes;
     record: typeof record;
   }
 }
 window.record = record;
+window.tryNotes = tryNotes;

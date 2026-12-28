@@ -162,10 +162,10 @@ describe("removeFromSong", () => {
     ["the last line", block, ["parts", 0, "gain"], block.replace("    gain: 1\n", "")],
     ["the last line without a line break", "a: 1\nb: 2", ["b"], "a: 1"],
     [
-      "the first field of a list item",
+      "the first field of a list item, but not the next comment",
       block,
       ["parts", 0, "id"],
-      "parts:\n  - seed: 4   # nice\n    gain: 1\n",
+      "parts:\n  - # why\n    seed: 4   # nice\n    gain: 1\n",
     ],
     ["the first of a one-line group", "a: { b: 1, c: 2 } # x\n", ["a", "b"], "a: { c: 2 } # x\n"],
     ["the last of a one-line group", "a: { b: 1, c: 2 } # x\n", ["a", "c"], "a: { b: 1 } # x\n"],

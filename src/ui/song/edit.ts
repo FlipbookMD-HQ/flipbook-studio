@@ -12,6 +12,8 @@ export type SongValue = string | number | boolean | SongValue[] | { [key: string
 const ORDERS: readonly (readonly string[])[] = [
   ["version", "seed", "duration", "beatsPerBar", "scale", "tempo", "sounds", "parts"],
   ["id", "sound", "gain", "pan", "mute", "seed", "seedName", "from", "to", "blocks", "rhythm", "melody"],
+  ["kind", "partials", "ratio", "index", "modes", "decay", "filter", "cutoff", "q", "pitch", "envelope"],
+  ["attack", "decay", "sustain", "release"],
 ];
 
 /** Text that YAML would read as something else than text. */
@@ -155,8 +157,14 @@ export function removeFromSong(text: string, path: SongPath): string {
   if (!before && !after) {
     [from, to] = rangeOf(map);
     rest = "{}" + own.slice(from, to).match(/\s*$/)![0];
-  } else if (!before) {
+  } else if (!before && map.flow) {
     to = startOf(after!);
+  } else if (!before) {
+    // Up to the next line that is not empty: a comment there belongs to the next field.
+    to = own.slice(0, to).trimEnd().length;
+    const rest = /[^\r\n]*\s*/y;
+    rest.lastIndex = to;
+    to += rest.exec(own)![0].length;
   } else if (map.flow) {
     from = endOf(before);
   } else {
@@ -169,6 +177,20 @@ export function removeFromSong(text: string, path: SongPath): string {
     to += line.exec(own)![0].length;
   }
   return proven(text, apply(own, { from, to, text: rest }), path, (holder) => delete holder[key]);
+}
+
+/** Gives a field another name. Its value, place and comments stay. */
+export function renameInSong(text: string, path: SongPath, name: string): string {
+  const own = unshare(text, path.slice(0, -1));
+  const map = read(own).getIn(path.slice(0, -1), true);
+  const key = String(path.at(-1));
+  const pair = isMap(map) ? (map.items as Pair[]).find((pair) => keyOf(pair) === key) : undefined;
+  if (!pair) throw new Error(`There is no ${path.join(".")} in this song.`);
+  const [from, to] = rangeOf(pair.key as Node);
+  return proven(text, apply(own, { from, to, text: inline(name) }), path, (holder) => {
+    holder[name] = holder[key]!;
+    delete holder[key];
+  });
 }
 
 type Fields = Record<string | number, SongValue>;

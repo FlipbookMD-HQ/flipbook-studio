@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { serve, type ServerType } from "@hono/node-server";
 import { expect, test, type Page } from "@playwright/test";
 import { renderScore } from "@flipbook-md/score";
-import { parseScore } from "@flipbook-md/score/browser";
+import { createEngine, parseScore } from "@flipbook-md/score/browser";
 import { build } from "vite";
 import { createApp } from "../src/server/app.js";
 
@@ -200,6 +201,49 @@ test.describe("while it plays", () => {
       if ("stop" in then) expect(Math.max(...played.subarray(0.6 * RATE))).toBe(0);
       else expect(smoothness(played, 0.2, 0.9).quietest).toBeGreaterThan(0.02);
     }
+  });
+});
+
+test.describe("a note to try", () => {
+  const text = `${tone("A4").replace("  other:", "  loud: { kind: additive, partials: [10, 10] }\n  other:")}`;
+  const { score } = parseScore(text);
+  const made = async (name: string) => {
+    const engine = await createEngine(
+      await readFile(fileURLToPath(import.meta.resolve("@flipbook-md/score/engine.wasm"))),
+    );
+    return engine.renderNote(score!, name, { pitch: 57, velocity: 0.8, duration: 0.5 });
+  };
+  const play = async (page: Page, names: string[]) => {
+    await page.goto(url);
+    await page.waitForFunction(() => "tryNotes" in window);
+    const sound = await page.evaluate(([text, names]) => window.tryNotes(text, names, 57), [
+      text,
+      names,
+    ] as const);
+    const bytes = Buffer.from(sound, "base64");
+    return new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+  };
+
+  test("is the engine's own, and is turned down when it is too loud", async ({ page }) => {
+    const quiet = await made("other");
+    const [played] = [await play(page, ["other"])];
+    expectSame([played, played], [quiet, quiet], { seconds: 0.9 });
+    const loud = await made("loud");
+    const peak = loud.reduce((most, value) => Math.max(most, Math.abs(value)), 0);
+    expect(peak).toBeGreaterThan(1);
+    const lower = loud.map((value) => (value * 0.98) / peak);
+    const heard = await play(page, ["loud"]);
+    expectSame([heard, heard], [lower, lower], { seconds: 0.9 });
+  });
+
+  test("replaces the one before it without a click", async ({ page, browserName }) => {
+    test.skip(browserName === "firefox", "Firefox cannot pause a recording.");
+    const next = await made("tone");
+    const played = await play(page, ["other", "other", "tone"]);
+    // The third one starts at 0.2 s, and by then the others are silent.
+    expectSame([played, played], [next, next], { at: 0.2 + LEAD, seconds: 0.7 });
+    const alone = smoothness(await play(page, ["other"]), LEAD, 0.4).step;
+    expect(smoothness(played, LEAD, 0.4).step).toBeLessThan(alone * 2.5);
   });
 });
 

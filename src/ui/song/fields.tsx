@@ -18,6 +18,7 @@ export function TextField({
   onChange,
   number = false,
   problem: outside = null,
+  check,
   children,
 }: FieldProps & {
   value: string;
@@ -25,6 +26,8 @@ export function TextField({
   number?: boolean;
   /** Something wrong that did not come from typing. */
   problem?: string | null;
+  /** Looks for mistakes while typing. Only text without one is used. */
+  check?: ((draft: string) => string | null | Promise<string | null>) | undefined;
   children?: ReactNode;
 }) {
   const id = useId();
@@ -32,11 +35,40 @@ export function TextField({
   const [typed, setTyped] = useState<{ from: string; draft: string; refused: string | null } | null>(null);
   const { draft = null, refused = null } = typed?.from === value ? typed : {};
   const problem = refused ?? outside;
+  /** What is being checked, or was checked last. */
+  const checked = useRef<{ draft: string; result?: string | null; use?: boolean } | null>(null);
 
+  function commit(draft: string) {
+    const result = onChange(draft);
+    setTyped(result ? { from: value, draft, refused: result } : null);
+  }
+  function type(draft: string) {
+    setTyped({ from: value, draft, refused });
+    if (!check) return;
+    const mine: NonNullable<typeof checked.current> = { draft };
+    checked.current = mine;
+    const done = (result: string | null) => {
+      if (checked.current !== mine) return;
+      mine.result = result;
+      // The field was left before the answer came.
+      if (mine.use && !result) commit(draft);
+      else setTyped((typed) => (typed?.draft === draft ? { ...typed, refused: result } : typed));
+    };
+    const result = check(draft);
+    if (result instanceof Promise) void result.then(done);
+    else done(result);
+  }
   function finish() {
     if (draft === null) return;
-    const result = draft === value ? null : onChange(draft);
-    setTyped(result ? { from: value, draft, refused: result } : null);
+    if (draft === value) return cancel();
+    const known = checked.current?.draft === draft ? checked.current : null;
+    if (known?.result) return;
+    if (known && known.result === undefined) known.use = true;
+    else commit(draft);
+  }
+  function cancel() {
+    checked.current = null;
+    setTyped(null);
   }
 
   return (
@@ -54,14 +86,14 @@ export function TextField({
           value={draft ?? value}
           aria-invalid={Boolean(refused)}
           aria-describedby={problem || hint ? `${id}-note` : undefined}
-          onChange={(event) => setTyped({ from: value, draft: event.target.value, refused })}
+          onChange={(event) => type(event.target.value)}
           onBlur={finish}
           onKeyDown={(event) => {
             if (event.key === "Enter") finish();
             // Save what is being typed too.
             if (event.key.toLowerCase() === "s" && (event.metaKey || event.ctrlKey))
               event.currentTarget.blur();
-            if (event.key === "Escape") setTyped(null);
+            if (event.key === "Escape") cancel();
           }}
           data-typing={draft === null ? undefined : ""}
         />
@@ -89,6 +121,55 @@ function readNumber(text: string): number {
 /** The slider's name for one drag, or for one press of a key, so that Undo takes it back whole. */
 let drags = 0;
 
+export interface SliderRange {
+  min: number;
+  max: number;
+  step?: number;
+  /** Equal moves multiply the value, as ears hear it. */
+  log?: boolean;
+}
+
+export function Slider({
+  label,
+  value,
+  range: { min, max, step = 1, log = false },
+  onChange,
+  onBlur,
+}: {
+  label: string;
+  value: number;
+  range: SliderRange;
+  onChange: (value: number, drag: string) => void;
+  onBlur?: () => void;
+}) {
+  const drag = useRef("");
+  const begin = () => (drag.current = `slider ${++drags}`);
+  const inside = Math.min(max, Math.max(min, value));
+  const place = log ? (100 * Math.log(inside / min)) / Math.log(max / min) : value;
+  const valueOf = (place: number) => {
+    if (!log) return place;
+    const exact = min * (max / min) ** (place / 100);
+    return Math.round(Math.round(exact / step) * step * 1e4) / 1e4;
+  };
+  return (
+    <input
+      type="range"
+      aria-label={`${label} slider`}
+      aria-valuetext={log ? String(value) : undefined}
+      min={log ? 0 : min}
+      max={log ? 100 : max}
+      step={log ? 0.5 : step}
+      value={place}
+      onPointerDown={begin}
+      onKeyDown={(event) => {
+        if (!event.repeat) begin();
+      }}
+      onBlur={onBlur}
+      onChange={(event) => onChange(valueOf(Number(event.target.value)), drag.current)}
+    />
+  );
+}
+
 /** A number, with a slider when it has a range. */
 export function NumberField({
   value,
@@ -99,11 +180,10 @@ export function NumberField({
 }: FieldProps & {
   value: number;
   onChange: Change<number>;
-  slider?: { min: number; max: number; step?: number };
+  slider?: SliderRange;
   /** A limit that comes from another value, and why it is there. */
   limit?: { min?: number; max?: number; why: string };
 }) {
-  const drag = useRef("");
   const [stopped, setStopped] = useState<string | null>(null);
   const inLimit = (next: number) => Math.min(limit?.max ?? Infinity, Math.max(limit?.min ?? -Infinity, next));
   return (
@@ -120,23 +200,15 @@ export function NumberField({
       }}
     >
       {slider ? (
-        <input
-          type="range"
-          aria-label={`${rest.label} slider`}
-          min={slider.min}
-          max={slider.max}
-          step={slider.step ?? 1}
+        <Slider
+          label={rest.label}
           value={value}
-          onPointerDown={() => (drag.current = `slider ${++drags}`)}
-          onKeyDown={(event) => {
-            if (!event.repeat) drag.current = `slider ${++drags}`;
-          }}
+          range={slider}
           onBlur={() => setStopped(null)}
-          onChange={(event) => {
-            const wanted = Number(event.target.value);
+          onChange={(wanted, drag) => {
             const next = inLimit(wanted);
             setStopped(next === wanted ? null : limit!.why);
-            if (next !== value) onChange(next, drag.current);
+            if (next !== value) onChange(next, drag);
           }}
         />
       ) : null}
