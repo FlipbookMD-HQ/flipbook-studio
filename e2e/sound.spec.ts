@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { renderScore } from "@flipbook-md/score";
 import { createEngine, parseScore } from "@flipbook-md/score/browser";
 import { build } from "vite";
+import { LOUDEST, loudest } from "../src/ui/song/mix.js";
 import { createApp } from "../src/server/app.js";
 
 // US-80: what Studio plays must be what the command line exports, in every browser.
@@ -76,6 +77,19 @@ async function exported(text: string) {
   return { sides: [left, right] as const, warnings: warnings.map((warning) => warning.code) };
 }
 
+/** By how much the engine turns a song down. */
+async function turnedDown(text: string) {
+  const engine = await createEngine(
+    await readFile(fileURLToPath(import.meta.resolve("@flipbook-md/score/engine.wasm"))),
+  );
+  const { score } = parseScore(text);
+  const parts = score!.parts.map((part) => ({
+    ...{ gain: part.mute ? 0 : part.gain, pan: part.pan },
+    samples: engine.renderPart(score!, part.id),
+  }));
+  return { gain: Math.min(1, LOUDEST / loudest(parts)) };
+}
+
 /** Expects what was played from `at` to be the export from `from`, up to a difference in decibels. */
 function expectSame(
   played: readonly Float32Array[],
@@ -139,6 +153,59 @@ test("turns a song that is too loud down, as the export does", async ({ page }) 
   expectSame(played, sides, { seconds: 5.9 });
 });
 
+/** The band with other volumes, positions and mutes: "bass: gain: 2, pan: -1". */
+async function band(changes: Record<string, string>) {
+  let text = await example("band");
+  for (const [id, fields] of Object.entries(changes)) {
+    const next = text.replace(new RegExp(`(\\bid: ${id}\\b)(,?)`), (_, name: string, comma: string) =>
+      comma ? `${name}, ${fields},` : `${name}\n    ${fields.replaceAll(", ", "\n    ")}`,
+    );
+    expect(next).not.toBe(text);
+    text = next;
+  }
+  return text;
+}
+
+for (const [name, changes] of [
+  ["volumes", { kick: "gain: 0.3", bass: "gain: 0", bell: "gain: 1.7" }],
+  ["positions", { hat: "pan: -1", strings: "pan: 1", bell: "pan: 0.35" }],
+  ["mutes", { snare: "mute: true", bass: "mute: true, gain: 3" }],
+  ["a mix that is too loud", { kick: "gain: 4, pan: -0.5", bass: "gain: 2.5, pan: 0.8", hat: "mute: true" }],
+] as const) {
+  test(`mixes ${name} as they are exported, without making the parts again`, async ({ page }) => {
+    const text = await example("band");
+    const mix = await band(changes);
+    const { sides, warnings } = await exported(mix);
+    expect(warnings.includes("LEVEL_REDUCED")).toBe(name.includes("loud"));
+    const played = await record(page, { text, mix, measured: true, seconds: 5 });
+    expectSame(played, sides, { seconds: 4.9 });
+  });
+}
+
+test("solo plays only the chosen parts, as loud as they are in the song", async ({ page }) => {
+  const text = await band({ kick: "gain: 4", bell: "mute: true" });
+  const others = { snare: "mute: true", hat: "mute: true", strings: "mute: true" };
+  const only = await band({ kick: "gain: 4", bell: "mute: true", ...others });
+  // Mute wins, so the bell stays silent. The song is too loud, and the reduction stays the same.
+  const { gain } = await turnedDown(text);
+  const alone = await turnedDown(only);
+  expect(gain).toBeLessThan(1);
+  const { sides } = await exported(only);
+  const wanted = sides.map((side) => side.map((value) => (value * Math.min(gain, alone.gain)) / alone.gain));
+  const solo = ["kick", "bass", "bell"];
+  const played = await record(page, { text, mix: text, solo, measured: true, seconds: 5 });
+  expectSame(played, wanted, { seconds: 4.9 });
+});
+
+test("is silent when every part is muted, like the export", async ({ page }) => {
+  const mute = "mute: true";
+  const mix = await band({ kick: mute, snare: mute, hat: mute, bass: mute, strings: mute, bell: mute });
+  const played = await record(page, { text: await example("band"), mix, measured: true, seconds: 2 });
+  const { sides, warnings } = await exported(mix);
+  expect(warnings).toContain("PART_MUTED");
+  for (const side of [...played, ...sides]) expect(side.every((value) => value === 0)).toBe(true);
+});
+
 test("starts at any place", async ({ page }) => {
   const text = await example("band");
   const played = await record(page, { text, seconds: 3, from: 4.321 });
@@ -190,6 +257,31 @@ test.describe("while it plays", () => {
     // Heard within 50 ms.
     const at = 2.05;
     expectSame(played, after.sides, { at, from: at - LEAD, seconds: 2.9, below: -100 });
+  });
+
+  test("a new volume, position or mute is heard at once, without a click", async ({ page }) => {
+    // Quiet enough that nothing has to be turned down.
+    const text = await band({ kick: "gain: 0.3" });
+    const mix = await band({ kick: "gain: 0.3, mute: true", bass: "gain: 0.4", strings: "pan: -1" });
+    const played = await record(page, { text, seconds: 4, then: { at: 2, mix } });
+    const [before, after] = [await exported(text), await exported(mix)];
+    expectSame(played, before.sides, { seconds: 1.96 });
+    // The same parts play on, and 50 ms later the new mix is exact.
+    expectSame(played, after.sides, { at: 2.05, from: 2.05 - LEAD, seconds: 1.9, below: -100 });
+
+    // Never louder than allowed, also before the new level was measured.
+    const strong = tone("A4").replace("partials: [1]", "partials: [3]");
+    const quiet = strong.replace("sound: tone", "sound: tone\n    gain: 0.5");
+    const loud = quiet.replace("gain: 0.5", "gain: 4");
+    const [side] = await record(page, { text: quiet, seconds: 1, then: { at: 0.5, mix: loud } });
+    const top = Math.max(...side.subarray(0.55 * RATE));
+    expect(top).toBeGreaterThan(0.9);
+    expect(top).toBeLessThan(0.981);
+    const silent = quiet.replace("gain: 0.5", "mute: true");
+    const [ends] = await record(page, { text: quiet, seconds: 1, then: { at: 0.5, mix: silent } });
+    const { step } = smoothness(ends, 0.2, 0.45);
+    expect(smoothness(ends, 0.45, 0.9).step).toBeLessThan(step * 4);
+    expect(Math.max(...ends.subarray(0.6 * RATE))).toBeLessThan(1e-6);
   });
 
   test("changes, jumps and stops do not click", async ({ page }) => {

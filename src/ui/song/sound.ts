@@ -2,18 +2,19 @@ import {
   type Engine,
   type Issue,
   type Note,
-  type Part,
   type Score,
   ScoreError,
   type Sound,
 } from "@flipbook-md/score/browser";
+import { loudest, type Place, placesOf } from "./mix";
 
 // US-80: turns a song into one sound per part, and makes only the parts that changed.
 // It runs in sound.worker.ts, because the engine's calls take a while and block.
 
 /** What the page sends. `version` rises with every change to the song. */
 export type SoundRequest =
-  { type: "load"; version: number; text: string } | ({ type: "note"; id: number } & NoteRequest);
+  | { type: "load"; version: number; text: string; solo?: readonly string[] }
+  | ({ type: "note"; id: number } & NoteRequest);
 
 /** US-63: one note, to try and to draw a sound that may not be in the song yet. */
 export interface NoteRequest {
@@ -33,10 +34,10 @@ export interface NoteAnswer {
   issues: Issue[];
 }
 
-export interface SongPart {
-  id: string;
-  gain: number;
-  pan: number;
+/** A muted part is kept ready, but has no volume. */
+export interface SongPart extends Place {
+  /** Its loudest moment alone, before its volume and position. */
+  peak: number;
   /** The part alone, in mono, before its volume and position. Missing when it did not change. */
   samples?: Float32Array<ArrayBuffer>;
 }
@@ -54,6 +55,9 @@ export interface SongSound {
   parts: SongPart[];
   /** The loudest moment of the whole mix; 1 is the most that can be played. */
   peak: number;
+  /** US-67: the parts that were heard alone, and the loudest moment of only those. */
+  solo: readonly string[];
+  soloPeak: number;
 }
 
 export type SoundAnswer =
@@ -88,37 +92,6 @@ function alone(score: Score, index: number): Score {
   };
 }
 
-/** A muted part is kept ready, but not heard. */
-const placeOf = ({ id, gain, pan, mute }: Part) => ({ id, gain: mute ? 0 : gain, pan });
-
-/** The loudest moment of the mix, with the engine's own way of placing a part left and right. */
-export function loudest(parts: { gain: number; pan: number; samples: Float32Array }[]): number {
-  const BLOCK = 4096;
-  const length = Math.max(0, ...parts.map((part) => part.samples.length));
-  const levels = parts.map(({ gain, pan }) => {
-    const angle = ((pan + 1) * Math.PI) / 4;
-    return [gain * Math.SQRT2 * Math.cos(angle), gain * Math.SQRT2 * Math.sin(angle)] as const;
-  });
-  const left = new Float64Array(BLOCK);
-  const right = new Float64Array(BLOCK);
-  let peak = 0;
-  for (let start = 0; start < length; start += BLOCK) {
-    left.fill(0);
-    right.fill(0);
-    parts.forEach(({ samples }, p) => {
-      const [toLeft, toRight] = levels[p]!;
-      const size = Math.min(BLOCK, samples.length - start);
-      for (let i = 0; i < size; i++) {
-        const value = samples[start + i]!;
-        left[i]! += value * toLeft;
-        right[i]! += value * toRight;
-      }
-    });
-    for (let i = 0; i < BLOCK; i++) peak = Math.max(peak, Math.abs(left[i]!), Math.abs(right[i]!));
-  }
-  return peak;
-}
-
 /** One note of a sound, or what is wrong with that sound. Other sounds do not matter. */
 function tryNote(engine: Engine, { name, sound, pitch, hold, score }: NoteRequest): NoteAnswer {
   try {
@@ -137,6 +110,12 @@ function tryNote(engine: Engine, { name, sound, pitch, hold, score }: NoteReques
   }
 }
 
+const peakOf = (samples: Float32Array) => {
+  let peak = 0;
+  for (const value of samples) peak = Math.max(peak, Math.abs(value));
+  return peak;
+};
+
 /** Damaged audio could be very loud, so it must never reach the speakers. */
 function isDamaged(samples: Float32Array): boolean {
   let sum = 0;
@@ -147,12 +126,12 @@ function isDamaged(samples: Float32Array): boolean {
 /** Answers the page's requests. */
 export function createSoundMaker(engine: Engine, post: Post): (request: SoundRequest) => Promise<void> {
   /** Finished sounds by everything that they depend on. */
-  const made = new Map<string, Float32Array<ArrayBuffer>>();
+  const made = new Map<string, { samples: Float32Array<ArrayBuffer>; peak: number }>();
   /** What the page already has for each part. */
   let sent = new Map<string, string>();
   let latest = 0;
 
-  async function load(version: number, text: string) {
+  async function load(version: number, text: string, solo: readonly string[]) {
     latest = version;
     const parsed = engine.parse(text);
     if (!parsed.score) return post({ type: "problem", version, issues: parsed.issues });
@@ -176,25 +155,27 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
         const hint = "Undo the last change to this part or to its sound.";
         return post({ type: "problem", version, issues: [{ code: "SCORE_INVALID", message, hint }] });
       }
-      made.set(key, samples);
+      made.set(key, { samples, peak: peakOf(samples) });
     }
     await otherMessages();
     if (version !== latest) return;
 
-    const peak = loudest(
-      score.parts.map((part) => ({ ...placeOf(part), samples: made.get(wanted.get(part.id)!)! })),
-    );
+    const ready = (id: string) => made.get(wanted.get(id)!)!;
+    const places = placesOf(score.parts);
+    const measure = (mix: Place[]) =>
+      loudest(mix.map((part) => ({ ...part, samples: ready(part.id).samples })));
+    const peak = measure(places);
+    const soloPeak = solo.length ? measure(placesOf(score.parts, solo)) : peak;
     // Copies, because this side keeps its own to work out the next mix.
-    const parts = score.parts.map((part): SongPart => {
-      const key = wanted.get(part.id)!;
-      return sent.get(part.id) === key
-        ? placeOf(part)
-        : { ...placeOf(part), samples: made.get(key)!.slice() };
+    const parts = places.map((place): SongPart => {
+      const { samples, peak } = ready(place.id);
+      const known = sent.get(place.id) === wanted.get(place.id);
+      return { ...place, peak, ...(known ? {} : { samples: samples.slice() }) };
     });
     sent = wanted;
     const { duration } = score;
     post(
-      { type: "sound", version, sound: { duration, beatTimes, endBeat, notes, parts, peak } },
+      { type: "sound", version, sound: { duration, beatTimes, endBeat, notes, parts, peak, solo, soloPeak } },
       parts.flatMap(({ samples }) => (samples ? [samples.buffer] : [])),
     );
   }
@@ -206,7 +187,7 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
       return post({ type: "note", id: request.id, ...answer }, transfer);
     }
     try {
-      await load(request.version, request.text);
+      await load(request.version, request.text, request.solo ?? []);
     } catch (error) {
       if (!(error instanceof ScoreError)) throw error;
       post({ type: "problem", version: request.version, issues: error.issues });

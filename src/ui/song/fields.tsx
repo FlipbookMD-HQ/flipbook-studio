@@ -127,12 +127,16 @@ export interface SliderRange {
   step?: number;
   /** Equal moves multiply the value, as ears hear it. */
   log?: boolean;
+  /** Finer steps near zero: the middle is a quarter of the most. Starts at 0. */
+  square?: boolean;
+  /** What the value means, for screen readers. */
+  says?: (value: number) => string;
 }
 
 export function Slider({
   label,
   value,
-  range: { min, max, step = 1, log = false },
+  range: { min, max, step = 1, log = false, square = false, says },
   onChange,
   onBlur,
 }: {
@@ -145,20 +149,24 @@ export function Slider({
   const drag = useRef("");
   const begin = () => (drag.current = `slider ${++drags}`);
   const inside = Math.min(max, Math.max(min, value));
-  const place = log ? (100 * Math.log(inside / min)) / Math.log(max / min) : value;
+  const place = log
+    ? (100 * Math.log(inside / min)) / Math.log(max / min)
+    : square
+      ? 100 * Math.sqrt(inside / max)
+      : value;
   const valueOf = (place: number) => {
-    if (!log) return place;
-    const exact = min * (max / min) ** (place / 100);
+    if (!log && !square) return place;
+    const exact = square ? max * (place / 100) ** 2 : min * (max / min) ** (place / 100);
     return Math.round(Math.round(exact / step) * step * 1e4) / 1e4;
   };
   return (
     <input
       type="range"
       aria-label={`${label} slider`}
-      aria-valuetext={log ? String(value) : undefined}
-      min={log ? 0 : min}
-      max={log ? 100 : max}
-      step={log ? 0.5 : step}
+      aria-valuetext={says?.(value) ?? (log ? String(value) : undefined)}
+      min={log || square ? 0 : min}
+      max={log || square ? 100 : max}
+      step={log ? 0.5 : square ? 2 : step}
       value={place}
       onPointerDown={begin}
       onKeyDown={(event) => {
