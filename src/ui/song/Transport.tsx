@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import type { SongIssue } from "../../shared/api";
 import { beatAt, Player, timeAt } from "./player";
 import { SoundClient } from "./sound-client";
@@ -14,30 +14,32 @@ function precise(seconds: number): string {
 }
 
 /** A player that follows the song's text, and what keeps its newest version from being heard. */
-export function useSongPlayer(text: string): { player: Player; problem: SongIssue | null } {
+export function useSongPlayer(text: string) {
   const [player] = useState(() => new Player());
-  const client = useRef<SoundClient | null>(null);
   const [problem, setProblem] = useState<SongIssue | null>(null);
-
-  useEffect(() => {
-    client.current = new SoundClient({
-      sound(next) {
-        setProblem(null);
-        player.load(next);
-      },
-      problem([issue]) {
-        setProblem(issue ?? null);
-        // Without an earlier sound there is nothing to wait for.
-        if (player.state === "waiting") player.stop();
-      },
-    });
-    return () => {
-      client.current?.close();
+  const [client] = useState(
+    () =>
+      new SoundClient({
+        sound(next) {
+          setProblem(null);
+          player.load(next);
+        },
+        problem([issue]) {
+          setProblem(issue ?? null);
+          // Without an earlier sound there is nothing to wait for.
+          if (player.state === "waiting") player.stop();
+        },
+      }),
+  );
+  useEffect(
+    () => () => {
+      client.close();
       player.close();
-    };
-  }, [player]);
-  useEffect(() => client.current?.load(text), [text]);
-  return { player, problem };
+    },
+    [client, player],
+  );
+  useEffect(() => client.load(text), [client, text]);
+  return { player, client, problem };
 }
 
 /** US-80: plays the song, also while it is being changed. */

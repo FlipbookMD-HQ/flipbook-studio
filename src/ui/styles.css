@@ -4699,9 +4699,14 @@ a.button.primary:active,
   padding: 0;
   accent-color: var(--accent-strong);
 }
-.song-value input[type="range"] + input {
-  flex: 0 0 64px;
-  width: 64px;
+.song-value input[type="range"]:not(#_) {
+  width: 0;
+}
+.song-value input[type="range"] + input:not(#_) {
+  flex: 0 0 72px;
+  width: 72px;
+  min-width: 0;
+  padding-inline: 8px;
 }
 .part-editor {
   margin-top: 32px;
@@ -4780,4 +4785,78 @@ a.button.primary:active,
 .step-button:not(#_)[data-step="loud hit"] {
   border-color: var(--text);
   background: var(--accent-strong);
+}
+/* US-63: sounds. */
+.sound-editor {
+  margin-top: 40px;
+}
+.sound-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.sound-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.sound-try {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  margin: 16px 0 10px;
+}
+.sound-try select {
+  min-height: 34px;
+  border-radius: 8px;
+  padding: 0.3rem 0.5rem;
+}
+.sound-waves {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+}
+.sound-waves figure {
+  margin: 0;
+}
+.sound-waves svg {
+  display: block;
+  width: 100%;
+  height: 130px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.wave-shape {
+  fill: var(--accent-strong);
+}
+.wave-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.wave-axis,
+.wave-release {
+  stroke: var(--line);
+  vector-effect: non-scaling-stroke;
+}
+.wave-release {
+  stroke: var(--text);
+  stroke-dasharray: 3 3;
+}
+.formula-help dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+}
+.formula-help dt {
+  font-family: var(--mono);
+}
+.formula-help dd {
+  margin: 0;
 }

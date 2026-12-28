@@ -94,6 +94,8 @@ export class Player {
   /** Wall clock minus audio clock. It jumps when the computer slept or the sound was held up. */
   #drift = 0;
   #listeners = new Set<() => void>();
+  /** US-63: the note that is being tried. */
+  #note: (Voice & { gain: number }) | null = null;
 
   constructor(
     private readonly createContext: () => BaseAudioContext = () => new AudioContext({ sampleRate: RATE }),
@@ -183,6 +185,43 @@ export class Player {
     this.#halt();
   }
 
+  /** US-63: plays one note at once, also over the song. A new one replaces the one before it. */
+  async audition(samples: Float32Array<ArrayBuffer>): Promise<void> {
+    const context = (this.#context ??= this.#open());
+    await wake(context);
+    if (this.#context !== context) return; // The song was closed meanwhile.
+    const at = this.#soon();
+    this.#hush(at);
+    const buffer = new AudioBuffer({
+      length: Math.max(1, samples.length),
+      numberOfChannels: 1,
+      sampleRate: RATE,
+    });
+    buffer.copyToChannel(samples, 0);
+    const peak = samples.reduce((most, value) => Math.max(most, Math.abs(value)), 0);
+    const gain = peak > LOUDEST ? LOUDEST / peak : 1;
+    const source = new AudioBufferSourceNode(context, { buffer });
+    const fade = new GainNode(context, { gain });
+    source.connect(fade).connect(context.destination);
+    const note = { source, fade, gain };
+    source.onended = () => {
+      fade.disconnect();
+      if (this.#note === note) this.#note = null;
+    };
+    source.start(at);
+    this.#note = note;
+  }
+
+  /** Fades out the note that is being tried. */
+  #hush(at: number) {
+    if (!this.#note) return;
+    const { source, fade, gain } = this.#note;
+    fade.gain.setValueAtTime(gain, at - FADE);
+    fade.gain.linearRampToValueAtTime(0, at);
+    source.stop(at);
+    this.#note = null;
+  }
+
   seek(seconds: number) {
     const place = whole(Math.min(Math.max(0, seconds), this.#sound?.duration ?? 0));
     this.#rest = place;
@@ -209,6 +248,7 @@ export class Player {
     const context = this.#context;
     if (context && isLive(context)) void context.close().catch(() => {});
     this.#context = null;
+    this.#note = null;
     this.#limit = null;
     this.#channels.clear();
   }

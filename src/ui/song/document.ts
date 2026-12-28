@@ -57,6 +57,11 @@ export class SongDocument {
     return this.#edit(() => removeFromSong(this.#state.text, path), null);
   }
 
+  /** Makes several changes to the text as one step. Returns why it cannot, or null. */
+  edit(change: (text: string, score: Score) => string, drag: string | null = null): string | null {
+    return this.#edit(() => change(this.#state.text, this.#state.score), drag);
+  }
+
   #edit(next: () => string, drag: string | null): string | null {
     try {
       return this.replace(next(), drag);

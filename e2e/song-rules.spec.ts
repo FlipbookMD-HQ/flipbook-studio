@@ -168,6 +168,8 @@ test("stops at a limit, explains it, and goes on playing the last good pattern",
   // Only the engine can tell that this grows too much. The earlier notes stay.
   await page.getByLabel("Melody rule").selectOption("lsystem");
   await type(page, "A becomes", "AAAAAAAAAA");
+  // Only A is left, so every note is the same.
+  await expect(summary(page)).toContainText("all ");
   const good = await pitches(page);
   await type(page, "Growth", "12");
   await expect(page.getByRole("alert")).toContainText("Use fewer iterations");

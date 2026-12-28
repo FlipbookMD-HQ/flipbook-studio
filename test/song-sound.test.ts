@@ -2,8 +2,15 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderScore } from "@flipbook-md/score";
-import { createEngine, type Engine } from "@flipbook-md/score/browser";
-import { createSoundMaker, loudest, type SongSound, type SoundAnswer } from "../src/ui/song/sound.js";
+import { createEngine, type Engine, parseScore, type Sound } from "@flipbook-md/score/browser";
+import {
+  createSoundMaker,
+  loudest,
+  type NoteAnswer,
+  type NoteRequest,
+  type SongSound,
+  type SoundAnswer,
+} from "../src/ui/song/sound.js";
 import { SoundClient, type WorkerLike } from "../src/ui/song/sound-client.js";
 import { beatAt, timeAt } from "../src/ui/song/player.js";
 
@@ -136,14 +143,39 @@ describe("the sound maker", () => {
     }
   });
 
-  it("plays one note of a sound", async () => {
+  it("makes one note of a sound that is not in the song, before and after the song", async () => {
     const { load, make, answers } = setup();
+    const { score } = parseScore(SONG);
+    const request = { type: "note", id: 1, name: "soft", pitch: 60, hold: 0.5, score: score! } as const;
+    const soft = score!.sounds.soft! as Extract<Sound, { kind: "additive" }>;
+    const wanted = { pitch: 60, velocity: 0.8, duration: 0.5 };
+    await make({ ...request, sound: soft });
+    expect(answers.at(-1)).toMatchObject({ id: 1, issues: [] });
+    expect((answers.at(-1) as NoteAnswer).samples).toEqual(real.renderNote(score!, "soft", wanted));
     await load(SONG);
-    await make({ type: "note", id: 1, sound: "soft", pitch: 60 });
-    await make({ type: "note", id: 2, sound: "gone", pitch: 60 });
-    const [good, bad] = answers.slice(-2) as { samples: Float32Array | null }[];
-    expect(good!.samples!.length).toBeGreaterThan(24_000);
-    expect(bad!.samples).toBeNull();
+    await make({ ...request, sound: { ...soft, partials: [0.2] } });
+    const changed = (answers.at(-1) as NoteAnswer).samples!;
+    expect(changed.length).toBeGreaterThan(24_000);
+    expect(changed).not.toEqual(real.renderNote(score!, "soft", wanted));
+  });
+
+  it.each([
+    ["2 *", "The formula ends too early."],
+    ["2 * tt", 'Unknown name "tt" at character 5.'],
+    ["1 / 0", "divides by zero 0.000 s into a note"],
+    ["1 / (t - 0.25)", "outside -10 to 10, 0.151 s into a note"],
+    ["1".repeat(257), "The formula is too long."],
+  ])("says what is wrong with the formula %s, and where", async (formula, message) => {
+    const { make, answers } = setup();
+    const { score } = parseScore(SONG);
+    const sound: Sound = { ...score!.sounds.soft!, kind: "additive", partials: [1, formula] };
+    // Another sound with a mistake does not get in the way.
+    score!.sounds.other = { ...sound, partials: ["("] };
+    await make({ type: "note", id: 1, name: "soft", sound, pitch: 60, hold: 0.5, score: score! });
+    expect(answers.at(-1)).toMatchObject({
+      samples: null,
+      issues: [{ path: "sounds.soft.partials[1]", message: expect.stringContaining(message) }],
+    });
   });
 });
 
@@ -198,6 +230,36 @@ describe("the sound client", () => {
     workers[0]!.onerror!({} as ErrorEvent);
     expect(problems).toEqual(["The sound stopped working."]);
     expect(workers[0]!.stopped).toBe(true);
+  });
+
+  it("gives each note to who asked for it, and lets nobody wait for a stopped worker", async () => {
+    const { it, workers, answer } = client();
+    const request = { name: "a" } as NoteRequest;
+    const [one, two, three] = [it.note(request), it.note(request), it.note(request)];
+    expect(workers).toHaveLength(1);
+    const samples = new Float32Array([1]);
+    answer({ type: "note", id: 2, samples, issues: [] });
+    answer({ type: "note", id: 1, samples: null, issues: [{ message: "no" }] });
+    expect(await two).toEqual({ samples, issues: [] });
+    expect(await one).toEqual({ samples: null, issues: [{ message: "no" }] });
+    workers[0]!.onerror!({} as ErrorEvent);
+    expect(await three).toEqual({ samples: null, issues: [] });
+  });
+
+  it("tells when the notes asked for so far were answered", async () => {
+    const { it, answer } = client();
+    const done = vi.fn();
+    it.whenAnswered(done);
+    expect(done).toHaveBeenCalledTimes(1);
+    const used = it.note({ name: "a" } as NoteRequest).then(() => expect(done).toHaveBeenCalledTimes(1));
+    it.whenAnswered(done);
+    vi.advanceTimersByTime(100);
+    expect(done).toHaveBeenCalledTimes(1);
+    answer({ type: "note", id: 1, samples: null, issues: [] });
+    void it.note({ name: "b" } as NoteRequest);
+    await used;
+    vi.advanceTimersByTime(20);
+    expect(done).toHaveBeenCalledTimes(2);
   });
 
   it("ignores old problems but not old sounds, whose parts are sent only once", () => {

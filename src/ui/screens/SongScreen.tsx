@@ -10,6 +10,7 @@ import type { SongPath, SongValue } from "../song/edit";
 import { SongSaver, type SongServer } from "../song/saving";
 import { NumberField } from "../song/fields";
 import { PartEditor } from "../song/PartEditor";
+import { SoundEditor } from "../song/SoundEditor";
 import { noteName } from "../song/pitch";
 import { Transport, useSongPlayer } from "../song/Transport";
 import { undoShortcut } from "../undo";
@@ -246,15 +247,19 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
     void queryClient.invalidateQueries({ queryKey: ["workspace"] });
   }, [queryClient, saved]);
 
+  const { player, client, problem } = useSongPlayer(text);
   useEffect(() => {
     if (readOnly) return;
     const onKey = (event: KeyboardEvent) => {
       if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
       if (event.key.toLowerCase() === "s" && (event.metaKey || event.ctrlKey) && !event.altKey) {
         event.preventDefault();
-        // The field with the focus has already finished its number (see NumberField).
-        saver.edit(doc.getState().text);
-        if (doc.getState().text !== saver.getState().saved.text) saver.save();
+        // The field with the focus has already finished (see TextField), but its formula may still be
+        // on its way to the engine and back.
+        client.whenAnswered(() => {
+          saver.edit(doc.getState().text);
+          if (doc.getState().text !== saver.getState().saved.text) saver.save();
+        });
         return;
       }
       const step = undoShortcut(event);
@@ -265,14 +270,16 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [doc, saver, readOnly]);
+  }, [doc, saver, client, readOnly]);
 
-  const { player, problem } = useSongPlayer(text);
   const [selected, setSelected] = useState<string | null>(null);
   const index = Math.max(
     0,
     score.parts.findIndex((part) => part.id === selected),
   );
+
+  /** Null follows the chosen part. */
+  const [soundName, setSoundName] = useState<string | null>(null);
 
   const change = (path: SongPath, value: SongValue) => doc.set(path, value);
 
@@ -392,7 +399,10 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
                 type="button"
                 className="part-button"
                 aria-pressed={i === index}
-                onClick={() => setSelected(part.id)}
+                onClick={() => {
+                  setSelected(part.id);
+                  setSoundName(null);
+                }}
               >
                 <strong>{part.id}</strong>
                 <span className="muted">
@@ -412,6 +422,18 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
         index={index}
         tried={tried.get(score.parts[index]!.id) ?? []}
         player={player}
+        readOnly={readOnly}
+      />
+      <SoundEditor
+        doc={doc}
+        score={score}
+        text={text}
+        index={index}
+        chosen={soundName}
+        onChoose={setSoundName}
+        player={player}
+        client={client}
+        problem={problem}
         readOnly={readOnly}
       />
     </Shell>
