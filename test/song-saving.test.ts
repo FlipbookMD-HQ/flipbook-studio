@@ -125,6 +125,34 @@ describe("saving", () => {
     return { server, saver, wait: (ms: number) => vi.advanceTimersByTimeAsync(ms) };
   }
 
+  it("waits until a text is saved, also while Studio is away, or until the save is refused", async () => {
+    const { server, saver, wait } = setup();
+    const never = new AbortController().signal;
+    server.fail = "away";
+    const saved = vi.fn();
+    void saver.saveNow("two", never).then(saved);
+    await wait(5000);
+    expect(saved).not.toHaveBeenCalled();
+    server.fail = null;
+    await wait(4000);
+    expect(saved.mock.calls[0]![0]).toMatchObject({ saved: { text: "two", hash: "#two" }, error: null });
+
+    server.fail = "WRITE_FAILED";
+    const refused = saver.saveNow("three", never);
+    await wait(200);
+    expect(await refused).toMatchObject({ saved: { text: "two" }, error: { code: "WRITE_FAILED" } });
+    server.fail = null;
+    server.file = "changed outside";
+    const conflict = saver.saveNow("four", never);
+    await wait(200);
+    expect(await conflict).toMatchObject({ conflict: true });
+
+    const stop = new AbortController();
+    const stopped = saver.saveNow("five", stop.signal).catch(() => "stopped");
+    stop.abort();
+    expect(await stopped).toBe("stopped");
+  });
+
   it("copies unsaved work a second after the last change", async () => {
     const { server, saver, wait } = setup();
     saver.edit("two");

@@ -10,5 +10,7 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  event.respondWith(fetch(event.request));
+  // Only pages. When the page cancels a request that has no answer yet, one that went through here
+  // goes on, so an export would not stop.
+  if (event.request.mode === "navigate") event.respondWith(fetch(event.request));
 });

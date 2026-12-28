@@ -6,6 +6,7 @@ import {
   type CreateDeckRequest,
   type CreateSongRequest,
   SaveSongResponseSchema,
+  SongExportSchema,
   SongDetailSchema,
   type PatchDeckRequest,
   DeckComparisonSchema,
@@ -254,6 +255,13 @@ export const putSongDraft = (id: string, baseHash: string, text: string) =>
     body: JSON.stringify({ baseHash, text }),
     // Lets a small song's copy finish while the page closes. Browsers refuse larger ones.
     keepalive: text.length < 30_000,
+  });
+/** US-73: ends when the files are written. Aborting it cancels the export. */
+export const exportSong = (id: string, hash: string, signal: AbortSignal) =>
+  songFetch(`${songUrl(id)}/export`, SongExportSchema, {
+    method: "POST",
+    body: JSON.stringify({ hash }),
+    signal,
   });
 export const deleteSongDraft = (id: string) =>
   songFetch(`${songUrl(id)}/draft`, z.undefined(), { method: "DELETE" });

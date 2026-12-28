@@ -87,7 +87,7 @@ export async function findSong(root: string, id: string): Promise<SongEntry> {
 }
 
 /** The first problem, as one error. All of them are in its details. */
-function invalid(issues: Issue[]): StudioError {
+export function invalidSong(issues: Issue[]): StudioError {
   const [first] = issues;
   return new StudioError(422, "SONG_INVALID", first?.message ?? "The song has a mistake.", {
     ...(first?.file ? { path: first.file } : {}),
@@ -104,7 +104,7 @@ async function songFile(root: string, song: SongEntry): Promise<{ absolute: stri
     const relative = path.relative(realRoot, absolute).split(path.sep).join("/");
     return { absolute: await resolveInside(realRoot, relative), relative };
   } catch (error) {
-    if (error instanceof ScoreError) throw invalid(error.issues);
+    if (error instanceof ScoreError) throw invalidSong(error.issues);
     throw error;
   }
 }
@@ -133,7 +133,7 @@ async function summarize(root: string, song: SongEntry): Promise<SongSummary> {
   try {
     const file = await songFile(root, song);
     const parsed = (await scoreEngine()).parse((await readBytes(file)).toString("utf8"), file.relative);
-    if (!parsed.score) return broken(invalid(parsed.issues).toJSON());
+    if (!parsed.score) return broken(invalidSong(parsed.issues).toJSON());
     return { ...base, duration: parsed.score.duration, parts: parsed.score.parts.length, error: null };
   } catch (error) {
     if (error instanceof StudioError) return broken(error.toJSON());
@@ -145,20 +145,20 @@ export async function listSongs(root: string): Promise<SongSummary[]> {
   return Promise.all((await findSongs(root)).map((song) => summarize(root, song)));
 }
 
-/** GET /api/songs/:id. A song with mistakes is returned with them, and is not changed. */
-export async function songDetail(root: string, id: string): Promise<Omit<SongDetail, "draft">> {
-  const song = await findSong(root, id);
-  const file = await songFile(root, song);
+/** A song as it is on disk now. With a mistake in it, `score` is null and `issues` explains it. */
+export async function readSong(root: string, id: string) {
+  const { relative, kind, title, absolute } = await findSong(root, id);
+  const file = await songFile(root, { relative, kind, title, absolute });
   const bytes = await readBytes(file);
   const text = bytes.toString("utf8");
-  const { issues } = (await scoreEngine()).parse(text, file.relative);
-  const { relative, kind, title } = song;
-  return {
-    song: { id, path: relative, kind, title, file: file.relative },
-    text,
-    hash: hashBytes(bytes),
-    issues,
-  };
+  const { score, issues } = (await scoreEngine()).parse(text, file.relative);
+  return { path: relative, kind, title, file: file.relative, text, hash: hashBytes(bytes), score, issues };
+}
+
+/** GET /api/songs/:id. A song with mistakes is returned with them, and is not changed. */
+export async function songDetail(root: string, id: string): Promise<Omit<SongDetail, "draft">> {
+  const { text, hash, issues, path, kind, title, file } = await readSong(root, id);
+  return { song: { id, path, kind, title, file }, text, hash, issues };
 }
 
 /** POST /api/songs: a new folder with a song that already plays. */
@@ -186,7 +186,7 @@ export async function saveSong(root: string, id: string, baseHash: string, text:
   const bytes = Buffer.from(text, "utf8");
   const file = await songFile(root, await findSong(root, id));
   const { issues } = (await scoreEngine()).parse(text, file.relative);
-  if (issues.length) throw invalid(issues);
+  if (issues.length) throw invalidSong(issues);
   try {
     await atomicWrite(file.absolute, bytes, { baseHash, roots: [await fs.realpath(root)] });
   } catch (error) {

@@ -10,6 +10,7 @@ import type { SongPath, SongValue } from "../song/edit";
 import { SongSaver, type SongServer } from "../song/saving";
 import { NumberField } from "../song/fields";
 import { PartEditor } from "../song/PartEditor";
+import { ExportDialog } from "../song/ExportDialog";
 import { Mixer } from "../song/Mixer";
 import { followNames } from "../song/mix";
 import { SoundEditor } from "../song/SoundEditor";
@@ -289,6 +290,7 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
     score.parts.findIndex((part) => part.id === selected),
   );
 
+  const [exporting, setExporting] = useState(false);
   /** Null follows the chosen part. */
   const [soundName, setSoundName] = useState<string | null>(null);
 
@@ -332,6 +334,10 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
               >
                 Save
               </button>
+              {/* A formula that was just typed may still be on its way to the engine and back. */}
+              <button type="button" onClick={() => client.whenAnswered(() => setExporting(true))}>
+                Export
+              </button>
             </>
           )}
         </>
@@ -343,6 +349,17 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
       </p>
       {error ? <ErrorNotice error={error} onDismiss={() => saver.dismiss()} /> : null}
       {conflict ? <SongConflict id={song.id} doc={doc} saver={saver} /> : null}
+      {exporting ? (
+        <ExportDialog
+          id={song.id}
+          text={text}
+          parts={score.parts}
+          solo={solo.ids}
+          saver={saver}
+          player={player}
+          onClose={() => setExporting(false)}
+        />
+      ) : null}
       <Transport player={player} problem={problem} beatsPerBar={score.beatsPerBar} />
       <fieldset className="song-settings" disabled={readOnly}>
         <legend>Song</legend>

@@ -131,7 +131,9 @@ function Meter({ player }: { player: Player }) {
     const show = () => {
       cancelAnimationFrame(frame);
       shown = Math.max(placeOn(player.level), shown - FALL);
-      bar.current!.style.setProperty("--level", String(shown));
+      // Leaving the page stops the sound when the bar is already gone.
+      if (!bar.current) return;
+      bar.current.style.setProperty("--level", String(shown));
       if (player.state === "playing" || shown) frame = requestAnimationFrame(show);
     };
     const stop = player.subscribe(show);
