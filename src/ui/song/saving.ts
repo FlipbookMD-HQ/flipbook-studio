@@ -77,6 +77,35 @@ export class SongSaver {
     void this.#work();
   }
 
+  /**
+   * US-73: saves this text, and waits until it is safe or the save was refused. While Studio does
+   * not answer, it keeps trying. Aborting stops the waiting, not the save.
+   */
+  saveNow(text: string, signal: AbortSignal): Promise<SavingState> {
+    this.edit(text);
+    this.save();
+    return new Promise((resolve, reject) => {
+      const look = () => {
+        const { saved, saving, conflict, error } = this.#state;
+        if (!saving && (saved.text === text || conflict || error)) end(() => resolve(this.#state));
+      };
+      const abort = () => end(() => reject(signal.reason as Error));
+      const unsubscribe = this.subscribe(look);
+      const end = (then: () => void) => {
+        unsubscribe();
+        signal.removeEventListener("abort", abort);
+        then();
+      };
+      signal.addEventListener("abort", abort);
+      look();
+    });
+  }
+
+  /** Another request found out that the file is not the one that was opened. */
+  changedOutside() {
+    this.#set({ conflict: true });
+  }
+
   /** The user has seen this version of the file and decided. The next save starts from it. */
   accept(saved: SavedSong) {
     this.#set({ saved, conflict: false, error: null });

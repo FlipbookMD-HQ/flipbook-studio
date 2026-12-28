@@ -338,7 +338,11 @@ describe("songs in team mode", () => {
     expect((await viewer("POST", "/songs", { name: "new", title: "New" })).status).toBe(403);
     expect((await viewer("PUT", `${song}/draft`, save)).status).toBe(403);
     expect((await viewer("DELETE", `${song}/draft`)).status).toBe(403);
+    const version = { hash: sha(SONG) };
+    expect((await viewer("POST", `${song}/export`, version)).status).toBe(403);
     const member = await as("member");
+    expect((await member("POST", `${song}/export`, version)).status).toBe(200);
+    expect((await member("POST", `${both}/export`, version)).status).toBe(403);
     const draft = async (who: typeof viewer) =>
       ((await who("GET", song)).body as unknown as SongDetail).draft;
     expect((await member("PUT", `${both}/draft`, save)).status).toBe(403);

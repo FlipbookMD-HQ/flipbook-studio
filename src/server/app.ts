@@ -14,6 +14,7 @@ import {
   AuthSetupRequestSchema,
   CreateDeckRequestSchema,
   CreateSongRequestSchema,
+  ExportSongRequestSchema,
   SaveSongRequestSchema,
   CreateTeamUserRequestSchema,
   CSRF_HEADER,
@@ -117,6 +118,7 @@ import { resolveInside } from "./paths.js";
 import { CoverPreviewCache, renderCoverPreview } from "./cover-preview.js";
 import { scanWorkspace } from "./workspace.js";
 import { SongDraftStore } from "./song-drafts.js";
+import { SongExports } from "./song-exports.js";
 import { checkSize, createWorkspaceSong, draftKey, findSong, saveSong, songDetail } from "./songs.js";
 import { importSource } from "./import.js";
 import { SourceStore } from "./sources.js";
@@ -207,6 +209,8 @@ export interface AppOptions {
   rateLimiter?: LoginRateLimiter;
   /** US-62: recovery copies of songs (default: in the OS config folder). */
   songDrafts?: SongDraftStore;
+  /** US-73: test seam for exporting songs. */
+  songExports?: SongExports;
 }
 
 export type Env = {
@@ -278,6 +282,7 @@ export function createApp(options: AppOptions) {
   sweep.unref();
   const chats = new ChatSessionStore();
   const songDrafts = options.songDrafts ?? new SongDraftStore(path.join(configDir(), "song-drafts"));
+  const songExports = options.songExports ?? new SongExports(log);
   void songDrafts.sweep().catch(() => {});
   const journal = new DeckJournal();
   const kitJournal = new KitJournal();
@@ -979,6 +984,13 @@ export function createApp(options: AppOptions) {
     await songDrafts.remove(await draftKey(options.workspace, id, actorKey(c))).catch(() => {});
     return c.json({ hash });
   });
+  // US-73: closing the request cancels the export.
+  api.post("/songs/:id/export", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    const { hash } = ExportSongRequestSchema.parse(await jsonBody(c));
+    return c.json(await songExports.start(options.workspace, id, hash, c.req.raw.signal));
+  });
   // US-62: the recovery copy.
   api.put("/songs/:id/draft", requireEditor, async (c) => {
     const id = c.req.param("id")!;
@@ -1446,7 +1458,7 @@ export function createApp(options: AppOptions) {
     clearInterval(sweep);
     jobs.cancelAll();
     presentEvents.closeAll();
-    await players.closeAll();
+    await Promise.all([players.closeAll(), songExports.close()]);
   };
   return Object.assign(app, { shutdown, players, jobs, git, presentEvents });
 }

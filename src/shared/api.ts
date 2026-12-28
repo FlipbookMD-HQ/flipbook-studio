@@ -278,6 +278,14 @@ export const CreateSongRequestSchema = z.object({
 });
 export type CreateSongRequest = z.infer<typeof CreateSongRequestSchema>;
 export const SaveSongRequestSchema = z.object({ baseHash: Hash, text: z.string() });
+/** US-73: the version to export, so that it is the one on the screen. */
+export const ExportSongRequestSchema = z.object({ hash: Hash });
+export const SongExportSchema = z.object({
+  /** Relative to the workspace. */
+  files: z.array(z.string()),
+  warnings: z.array(SongIssueSchema),
+});
+export type SongExport = z.infer<typeof SongExportSchema>;
 export const SaveSongResponseSchema = z.object({ hash: z.string() });
 
 // POST /api/decks/:id/duplicate (US-20, D26). The copy goes next to the original.
