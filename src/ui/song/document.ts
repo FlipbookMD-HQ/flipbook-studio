@@ -23,6 +23,17 @@ function addSeeds(tried: SongState["tried"], { parts, seed }: Score): SongState[
   return next;
 }
 
+/** US-65: a part keeps its list of seeds when it gets another name. */
+function renamed(tried: SongState["tried"], before: Score, after: Score): SongState["tried"] {
+  if (before.parts.length !== after.parts.length) return tried;
+  const next = new Map(tried);
+  for (const [i, { id }] of after.parts.entries()) {
+    const old = before.parts[i]!.id;
+    if (old !== id && !before.parts.some((part) => part.id === id)) next.set(id, tried.get(old) ?? []);
+  }
+  return next;
+}
+
 /** US-62: the open song, with every earlier text to go back to. */
 export class SongDocument {
   #undo: string[] = [];
@@ -106,7 +117,7 @@ export class SongDocument {
       score,
       canUndo: this.#undo.length > 0,
       canRedo: this.#redo.length > 0,
-      tried: addSeeds(this.#state.tried, score),
+      tried: addSeeds(renamed(this.#state.tried, this.#state.score, score), score),
     };
     for (const listener of this.#listeners) listener();
   }

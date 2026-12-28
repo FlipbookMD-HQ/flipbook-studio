@@ -12,6 +12,7 @@ import { NumberField } from "../song/fields";
 import { PartEditor } from "../song/PartEditor";
 import { SoundEditor } from "../song/SoundEditor";
 import { noteName } from "../song/pitch";
+import { Timeline } from "../song/Timeline";
 import { Transport, useSongPlayer } from "../song/Transport";
 import { undoShortcut } from "../undo";
 import { VersionsDialog } from "./ConflictDialog";
@@ -390,30 +391,17 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
           onChange={(value) => change(["seed"], value)}
         />
       </fieldset>
-      <section aria-labelledby="parts-title">
-        <h2 id="parts-title">Parts</h2>
-        <ul className="song-parts">
-          {score.parts.map((part, i) => (
-            <li key={part.id} data-testid="song-part">
-              <button
-                type="button"
-                className="part-button"
-                aria-pressed={i === index}
-                onClick={() => {
-                  setSelected(part.id);
-                  setSoundName(null);
-                }}
-              >
-                <strong>{part.id}</strong>
-                <span className="muted">
-                  {part.sound} · {part.rhythm.rule} rhythm · {part.melody.rule} melody
-                  {part.mute ? " · muted" : ""}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <Timeline
+        doc={doc}
+        score={score}
+        index={index}
+        onSelect={(id) => {
+          setSelected(id);
+          setSoundName(null);
+        }}
+        player={player}
+        readOnly={readOnly}
+      />
       <PartEditor
         key={score.parts[index]!.id}
         doc={doc}

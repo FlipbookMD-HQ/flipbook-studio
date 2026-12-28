@@ -4860,3 +4860,124 @@ a.button.primary:active,
 .formula-help dd {
   margin: 0;
 }
+/* US-65: the timeline. The heights are the same as in Timeline.tsx. */
+.timeline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.tracks {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--panel);
+}
+.track-names {
+  flex: 0 0 150px;
+  margin: 0;
+  padding: 26px 0 0;
+  border-right: 1px solid var(--border-strong);
+  list-style: none;
+}
+.track-names li {
+  box-sizing: border-box;
+  height: 52px;
+  border-top: 1px solid var(--line);
+}
+.track-names .part-button:not(#_) {
+  flex-flow: column nowrap;
+  gap: 2px;
+  height: 100%;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 0;
+}
+.track-names .part-button:not(#_) > * {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.track-view {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.track-space {
+  position: relative;
+}
+.track-ruler {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 26px;
+  cursor: pointer;
+}
+.track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  height: 52px;
+  border-top: 1px solid var(--line);
+}
+.track[data-chosen] {
+  background: var(--accent-soft);
+}
+.block:not(#_) {
+  position: absolute;
+  top: 4px;
+  height: 43px;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--accent-strong);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent-strong) 45%, var(--panel));
+  cursor: grab;
+  touch-action: pan-y;
+}
+.block:not(#_):active {
+  cursor: grabbing;
+  transform: none;
+}
+.block:not(#_)::before,
+.block:not(#_)::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: min(8px, 25%);
+  cursor: ew-resize;
+  content: "";
+}
+.block:not(#_)::before {
+  left: 0;
+}
+.block:not(#_)::after {
+  right: 0;
+}
+.block:not(#_)[aria-pressed="true"] {
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
+}
+.block:not(#_)[data-muted] {
+  opacity: 0.45;
+}
+.track-end {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(135deg, var(--line) 0 4px, transparent 4px 10px);
+  pointer-events: none;
+}
+/* Notes lie over the blocks, but the mouse has to reach the blocks. */
+.track-drawing {
+  position: sticky;
+  left: 0;
+  display: block;
+  pointer-events: none;
+}

@@ -115,8 +115,8 @@ test("plays, jumps, repeats, changes the tempo while playing, and stops", async 
   await position.fill("8");
   await expect.poll(now).toBeGreaterThan(8.2);
 
-  await page.getByLabel("from bar").selectOption("2");
-  await page.getByLabel("to bar").selectOption("2");
+  await page.getByRole("combobox", { name: "from bar" }).selectOption("2");
+  await page.getByRole("combobox", { name: "to bar" }).selectOption("2");
   await page.getByLabel("Repeat").check();
   await expect(page.getByTestId("song-position")).toContainText("Bar 2,");
   // Longer than one bar, so it went round at least once.

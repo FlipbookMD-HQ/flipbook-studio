@@ -9,8 +9,8 @@ import { ownStudio } from "./own-studio";
 
 const studio = ownStudio(4427);
 const FILE = path.join(studio.workspace, "my-song/track.score.yml");
-test.beforeAll(studio.fresh);
-test.afterAll(studio.crash);
+test.beforeEach(studio.fresh);
+test.afterEach(studio.crash);
 
 const open = async (page: Page, title = "Morning song") => {
   await page.goto(studio.url);
@@ -131,8 +131,6 @@ test("draws exactly the engine's notes for every rule", async ({ page }) => {
 
 test("stops at a limit, explains it, and goes on playing the last good pattern", async ({ page }) => {
   page.on("dialog", (dialog) => void dialog.accept());
-  await studio.crash();
-  await studio.fresh();
   await open(page);
   const before = await pitches(page);
   await type(page, "Hits", "17");
@@ -179,8 +177,6 @@ test("stops at a limit, explains it, and goes on playing the last good pattern",
 
 test("takes back a whole drag of a slider with one undo", async ({ page }) => {
   page.on("dialog", (dialog) => void dialog.accept());
-  await studio.crash();
-  await studio.fresh();
   await open(page);
   await slider(page, "Hits").scrollIntoViewIfNeeded();
   const box = (await slider(page, "Hits").boundingBox())!;
