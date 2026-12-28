@@ -1,4 +1,14 @@
-import { type Document, isAlias, isCollection, isMap, isNode, isScalar, parseDocument, visit } from "yaml";
+import {
+  type Document,
+  isAlias,
+  isCollection,
+  isMap,
+  isNode,
+  isScalar,
+  isSeq,
+  parseDocument,
+  visit,
+} from "yaml";
 import type { Node, Pair, YAMLMap } from "yaml";
 
 // US-61 (tech-spec D80): changes a song by replacing only the characters of the changed value.
@@ -62,13 +72,21 @@ function walk(doc: Document, path: SongPath): Node[] {
 /**
  * A value can be shared in the file with an anchor and aliases. An edit must change only the
  * chosen place, so an alias on the way to it, or one that repeats it, first gets its own copy.
+ * When the value itself goes away, that also counts for everything inside it.
  */
-function unshare(text: string, path: SongPath): string {
+function unshare(text: string, path: SongPath, goes = true): string {
   for (;;) {
     const doc = read(text);
     const nodes = walk(doc, path);
     const anchors = new Set(nodes.flatMap((node) => (!isAlias(node) && node.anchor ? [node.anchor] : [])));
     const last = nodes.at(-1);
+    if (goes && nodes.length > path.length) {
+      visit(last!, {
+        Node(_, node) {
+          if (!isAlias(node) && node.anchor) anchors.add(node.anchor);
+        },
+      });
+    }
     let found: Node | undefined = isAlias(last) ? last : undefined;
     visit(doc, {
       Alias(_, alias) {
@@ -181,7 +199,7 @@ export function removeFromSong(text: string, path: SongPath): string {
 
 /** Gives a field another name. Its value, place and comments stay. */
 export function renameInSong(text: string, path: SongPath, name: string): string {
-  const own = unshare(text, path.slice(0, -1));
+  const own = unshare(text, path.slice(0, -1), false);
   const map = read(own).getIn(path.slice(0, -1), true);
   const key = String(path.at(-1));
   const pair = isMap(map) ? (map.items as Pair[]).find((pair) => keyOf(pair) === key) : undefined;
@@ -191,6 +209,110 @@ export function renameInSong(text: string, path: SongPath, name: string): string
     holder[name] = holder[key]!;
     delete holder[key];
   });
+}
+
+/** US-65: a list of a song, with where the dash of each item is. A one-line list has none. */
+function listAt(text: string, path: SongPath): { items: Node[]; dashes: number[] | null } {
+  const doc = parseDocument(text, { keepSourceTokens: true });
+  const list = doc.getIn(path, true);
+  if (doc.errors.length || !isSeq(list)) throw new Error(`There is no list ${path.join(".")} in this song.`);
+  const items = list.items as Node[];
+  if (list.flow || list.srcToken?.type !== "block-seq") return { items, dashes: null };
+  const dashes = list.srcToken.items.flatMap(({ start }) =>
+    start.flatMap((token) => (token.type === "seq-item-ind" ? [token.offset] : [])),
+  );
+  return { items, dashes };
+}
+/** Where the text of a value stops, without the empty lines and comments after it. */
+function contentEnd(node: Node): number {
+  if (isCollection(node) && !node.flow) {
+    const last = node.items.at(-1);
+    if (isNode(last)) return contentEnd(last);
+    if (last)
+      return isNode((last as Pair).value) ? contentEnd((last as Pair).value as Node) : endOf(last as Pair);
+  }
+  return rangeOf(node)[1];
+}
+const lineStart = (text: string, at: number) => text.lastIndexOf("\n", at - 1) + 1;
+/** The end of the line, before its line break. */
+const lineEnd = (text: string, at: number) => {
+  const rest = /[^\r\n]*/y;
+  rest.lastIndex = at;
+  return at + rest.exec(text)![0].length;
+};
+
+/** Puts a copy of an item right after it, with the same style and comments. */
+export function copyInSong(text: string, path: SongPath): string {
+  const [list, index] = [path.slice(0, -1), path.at(-1) as number];
+  const own = unshare(text, list, false);
+  const { items } = listAt(own, list);
+  const item = items[index];
+  if (!item) throw new Error(`There is no ${path.join(".")} in this song.`);
+  let shares = false;
+  visit(item, {
+    Node(_, node) {
+      if (isAlias(node) || node.anchor) shares = true;
+    },
+  });
+  const value = valueAt(own, path);
+  // A name for a shared value can be given only once, so such a part is written anew.
+  const written = shares ? inline(value) : own.slice(rangeOf(item)[0], contentEnd(item));
+  return insertInSong(own, [...list, index + 1], value, written);
+}
+
+/** Puts a new item into a list, after the one before it. `written` is its text, if it has a style. */
+export function insertInSong(
+  text: string,
+  path: SongPath,
+  value: SongValue,
+  written = inline(value),
+): string {
+  const [list, index] = [path.slice(0, -1), path.at(-1) as number];
+  const own = unshare(text, list, false);
+  const { items, dashes } = listAt(own, list);
+  const before = items[index - 1];
+  if (!before) throw new Error(`There is no place for ${path.join(".")} in this song.`);
+  let at = contentEnd(before);
+  let added = `, ${written}`;
+  if (dashes) {
+    const dash = dashes[index - 1]!;
+    const start = rangeOf(before)[0];
+    const column = dash - lineStart(own, dash);
+    // Lines after the first one only fit when the item starts in the same column.
+    const space = start - lineStart(own, start) - column - 1;
+    at = lineEnd(own, own.slice(0, at).trimEnd().length);
+    const newline = own.includes("\r\n") ? "\r\n" : "\n";
+    added = `${newline}${own.slice(lineStart(own, dash), dash)}-${" ".repeat(Math.max(1, space))}${written.trimEnd()}`;
+  }
+  return proven(text, apply(own, { from: at, to: at, text: added }), path, (holder) =>
+    (holder as unknown as SongValue[]).splice(index, 0, value),
+  );
+}
+
+/** Removes an item of a list. Comments between items stay. */
+export function removeItemFromSong(text: string, path: SongPath): string {
+  const [list, index] = [path.slice(0, -1), path.at(-1) as number];
+  const own = unshare(text, path);
+  const { items, dashes } = listAt(own, list);
+  const item = items[index];
+  if (!item || items.length < 2) throw new Error(`${path.join(".")} cannot be removed from this song.`);
+  let [from, to] = [rangeOf(item)[0], contentEnd(item)];
+  if (dashes) {
+    from = lineStart(own, dashes[index]!);
+    to = lineEnd(own, own.slice(0, to).trimEnd().length);
+    const newline = /\r?\n/y;
+    newline.lastIndex = to;
+    const found = newline.exec(own);
+    if (found) to += found[0].length;
+    else from = own.slice(0, from).replace(/\r?\n$/, "").length;
+  } else if (index > 0) {
+    from = contentEnd(items[index - 1]!);
+  } else {
+    to = rangeOf(items[1]!)[0];
+  }
+  return proven(text, apply(own, { from, to, text: "" }), path, (holder) =>
+    (holder as unknown as SongValue[]).splice(index, 1),
+  );
 }
 
 type Fields = Record<string | number, SongValue>;

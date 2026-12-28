@@ -70,10 +70,12 @@ export function changeKind(text: string, score: Score, name: string, kind: Sound
 }
 
 /** "bell", then "bell-2", "bell-3" and so on. */
-export function freeName(score: Score, wanted: string): string {
-  if (!Object.hasOwn(score.sounds, wanted)) return wanted;
+export const freeName = (score: Score, wanted: string): string =>
+  firstFree(wanted, (name) => Object.hasOwn(score.sounds, name));
+export function firstFree(wanted: string, isTaken: (name: string) => boolean): string {
+  if (!isTaken(wanted)) return wanted;
   const base = wanted.replace(/-\d+$/, "").slice(0, 36);
-  for (let i = 2; ; i++) if (!Object.hasOwn(score.sounds, `${base}-${i}`)) return `${base}-${i}`;
+  for (let i = 2; ; i++) if (!isTaken(`${base}-${i}`)) return `${base}-${i}`;
 }
 
 export const addSound = (text: string, name: string): string => put(text, name, NEW_SOUND);
