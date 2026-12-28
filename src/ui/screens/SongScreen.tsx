@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
-import { MODES, parseScore } from "@flipbook-md/score/browser";
+import { MODES, parseScore, type Score } from "@flipbook-md/score/browser";
 import { ApiRequestError, deleteSongDraft, getSong, putSongDraft, saveSong } from "../api";
 import { useAuth } from "../auth";
 import type { ApiError, SongDetail, SongDraft, SongIssue } from "../../shared/api";
@@ -10,6 +10,8 @@ import type { SongPath, SongValue } from "../song/edit";
 import { SongSaver, type SongServer } from "../song/saving";
 import { NumberField } from "../song/fields";
 import { PartEditor } from "../song/PartEditor";
+import { Mixer } from "../song/Mixer";
+import { followNames } from "../song/mix";
 import { SoundEditor } from "../song/SoundEditor";
 import { noteName } from "../song/pitch";
 import { Timeline } from "../song/Timeline";
@@ -248,7 +250,15 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
     void queryClient.invalidateQueries({ queryKey: ["workspace"] });
   }, [queryClient, saved]);
 
-  const { player, client, problem } = useSongPlayer(text);
+  /** US-67: the parts that are heard alone. Only for listening, so it is not part of the song. */
+  const [solo, setSolo] = useState<{ ids: readonly string[]; parts: Score["parts"] }>({
+    ids: [],
+    parts: score.parts,
+  });
+  if (solo.parts !== score.parts) {
+    setSolo({ ids: followNames(solo.ids, solo.parts, score.parts), parts: score.parts });
+  }
+  const { player, client, problem } = useSongPlayer(text, score.parts, solo.ids);
   useEffect(() => {
     if (readOnly) return;
     const onKey = (event: KeyboardEvent) => {
@@ -399,6 +409,14 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
           setSelected(id);
           setSoundName(null);
         }}
+        player={player}
+        readOnly={readOnly}
+      />
+      <Mixer
+        doc={doc}
+        score={score}
+        solo={solo.ids}
+        onSolo={(ids) => setSolo({ ids, parts: score.parts })}
         player={player}
         readOnly={readOnly}
       />

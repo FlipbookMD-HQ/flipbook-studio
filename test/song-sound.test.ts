@@ -5,12 +5,12 @@ import { renderScore } from "@flipbook-md/score";
 import { createEngine, type Engine, parseScore, type Sound } from "@flipbook-md/score/browser";
 import {
   createSoundMaker,
-  loudest,
   type NoteAnswer,
   type NoteRequest,
   type SongSound,
   type SoundAnswer,
 } from "../src/ui/song/sound.js";
+import { loudest } from "../src/ui/song/mix.js";
 import { SoundClient, type WorkerLike } from "../src/ui/song/sound-client.js";
 import { beatAt, timeAt } from "../src/ui/song/player.js";
 
@@ -84,7 +84,7 @@ describe("the sound maker", () => {
     const { made, sent, answer } = await load(SONG.replace("gain: 0.5, pan: -1", "gain: 2, pan: 0"));
     expect({ made, sent }).toEqual({ made: [], sent: [] });
     const { sound } = answer as { sound: SongSound };
-    expect(sound.parts[0]).toEqual({ id: "a", gain: 2, pan: 0 });
+    expect(sound.parts[0]).toEqual({ id: "a", gain: 2, pan: 0, peak: expect.any(Number) });
     expect(sound.peak).toBeGreaterThan(before.sound.peak);
   });
 
@@ -218,7 +218,7 @@ describe("the sound client", () => {
     expect(workers[0]!.stopped).toBe(true);
     it.load("two");
     expect(workers).toHaveLength(2);
-    expect(workers[1]!.posted).toEqual([{ type: "load", version: 2, text: "two" }]);
+    expect(workers[1]!.posted).toEqual([{ type: "load", version: 2, text: "two", solo: [] }]);
     answer({ type: "sound", version: 2, sound: {} });
     vi.advanceTimersByTime(60_000);
     expect(problems).toHaveLength(1);

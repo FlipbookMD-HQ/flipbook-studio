@@ -1,3 +1,4 @@
+import { atMost, LOUDEST, type Place, placesOf } from "./mix";
 import type { SongSound } from "./sound";
 
 // US-80: plays a song's parts together with Web Audio (tech-spec D79).
@@ -14,8 +15,8 @@ const LEAD = 0.03;
 /** Repeats are planned this many seconds ahead. */
 const AHEAD = 2;
 const TICK_MS = 200;
-/** The engine turns a mix down to this level when it is louder. */
-const LOUDEST = 0.98;
+/** Volume and position glide to a new value: this many seconds for two thirds of the way. */
+const GLIDE = 0.003;
 const START_MS = 3000;
 
 /** Whole samples, so that the browser never has to guess values between them. */
@@ -79,8 +80,13 @@ export const timeAt = (sound: SongSound, beat: number) =>
 
 export class Player {
   #context: BaseAudioContext | null = null;
+  /** US-67: what is heard now, left and right, before a mix that is too loud is turned down. */
+  #meters: AnalyserNode[] = [];
+  /** The volumes of the open song. They are newer than those of `sound`, which takes a moment. */
+  #wanted: { song: Place[]; heard: Place[] } | null = null;
   /** Turns down a whole mix that is too loud, as the engine does in an export. */
   #limit: GainNode | null = null;
+  #sides: ChannelSplitterNode | null = null;
   #channels = new Map<string, Channel>();
   #buffers = new Map<string, AudioBuffer>();
   #sound: SongSound | null = null;
@@ -139,7 +145,7 @@ export class Player {
       this.#buffers.set(id, buffer);
     }
     // The buffers have the samples now, so this copy can go.
-    const parts = sound.parts.map(({ id, gain, pan }) => ({ id, gain, pan }));
+    const parts = sound.parts.map(({ id, gain, pan, peak }) => ({ id, gain, pan, peak }));
     const ids = new Set(parts.map((part) => part.id));
     for (const id of this.#buffers.keys()) if (!ids.has(id)) this.#buffers.delete(id);
     this.#sound = { ...sound, parts };
@@ -154,14 +160,33 @@ export class Player {
     if (this.#state === "playing" && this.#context) {
       const at = this.#soon();
       const place = samePlace(this.#positionAt(at));
-      this.#mix(at);
-      this.#restart(place, at);
+      this.#mix(at - 5 * GLIDE);
+      if (!before || !sameMusic(before, sound)) this.#restart(place, at);
     } else {
       this.#rest = samePlace(this.#rest);
       if (this.#state === "waiting" && this.#context) this.#begin();
     }
     this.#changed();
   }
+
+  /** US-67: volume, position, mute and solo. They are heard at once, and no sound is made again. */
+  mix(parts: Parameters<typeof placesOf>[0], solo: readonly string[] = []) {
+    this.#wanted = { song: placesOf(parts), heard: placesOf(parts, solo) };
+    if (this.#state === "playing" && this.#context) this.#mix(this.#context.currentTime);
+  }
+
+  /** The loudest value of the last moment, before a mix that is too loud is turned down. */
+  get level(): number {
+    if (this.#state !== "playing") return 0;
+    let most = 0;
+    for (const meter of this.#meters) {
+      meter.getFloatTimeDomainData(this.#moment);
+      for (const value of this.#moment) most = Math.max(most, Math.abs(value));
+    }
+    return most;
+  }
+  /** 43 ms: longer than the time between two pictures on the screen. */
+  #moment = new Float32Array(2048);
 
   /** Starts from the current position, or waits for the song's sound. Throws if there is no audio. */
   async play(): Promise<void> {
@@ -250,6 +275,8 @@ export class Player {
     this.#context = null;
     this.#note = null;
     this.#limit = null;
+    this.#meters = [];
+    this.#sides = null;
     this.#channels.clear();
   }
 
@@ -257,6 +284,15 @@ export class Player {
     const context = this.createContext();
     this.#limit = new GainNode(context);
     this.#limit.connect(context.destination);
+    if (isLive(context)) {
+      const sides = new ChannelSplitterNode(context, { numberOfOutputs: 2 });
+      this.#meters = [0, 1].map((side) => {
+        const meter = new AnalyserNode(context, { fftSize: 2048 });
+        sides.connect(meter, side);
+        return meter;
+      });
+      this.#sides = sides;
+    }
     // For example, the output device went away, or another app took it.
     const onState = () => {
       if (this.#context === context && context.state !== "running" && this.#state === "playing") this.stop();
@@ -396,34 +432,59 @@ export class Player {
       const context = this.#context!;
       channel = { gain: new GainNode(context), pan: new StereoPannerNode(context) };
       channel.gain.connect(channel.pan).connect(this.#limit!);
+      if (this.#sides) channel.pan.connect(this.#sides);
       this.#channels.set(id, channel);
     }
     return channel;
   }
 
-  /** Sets volume, position and the level limit: at once, or gradually until `at`. */
+  /** Sets volume, position and the level limit: at once, or gliding from `at`. */
   #mix(at: number | null) {
-    const { parts, peak } = this.#sound!;
+    const sound = this.#sound!;
     const set = (param: AudioParam, value: number) => {
-      if (at === null) {
-        param.cancelScheduledValues(0);
-        param.value = value;
-        return;
-      }
-      param.cancelScheduledValues(at - FADE);
-      param.setValueAtTime(param.value, at - FADE);
-      param.linearRampToValueAtTime(value, at);
+      param.cancelScheduledValues(at ?? 0);
+      if (at === null) param.value = value;
+      // It starts from wherever an earlier glide is by then, so many quick changes stay smooth.
+      else param.setTargetAtTime(value, Math.max(0, at), GLIDE);
     };
-    for (const { id, gain, pan } of parts) {
+    // A part that was just renamed or removed plays on as it was until its new sound is ready.
+    const newest = (wanted: Place[] | undefined, own: Place[]) =>
+      own.map((part) => wanted?.find(({ id }) => id === part.id) ?? part);
+    const song = newest(this.#wanted?.song, sound.parts);
+    const heard = newest(this.#wanted?.heard, sound.parts);
+    for (const { id, gain, pan } of heard) {
       const channel = this.#channel(id);
       // The browser places a mono sound 3 dB lower in the middle than the engine does.
       set(channel.gain.gain, gain * Math.SQRT2);
       set(channel.pan.pan, pan);
     }
-    for (const id of this.#channels.keys()) if (!this.#buffers.has(id)) this.#channels.delete(id);
+    for (const [id, { pan }] of this.#channels) {
+      if (this.#buffers.has(id)) continue;
+      this.#channels.delete(id);
+      // Its last sound still fades out.
+      setTimeout(() => pan.disconnect(), 1000 * (LEAD + 1));
+    }
+    const alone = new Map(sound.parts.map((part) => [part.id, part.peak]));
+    // A part that is heard alone stays as loud as it is in the song. In rare cases it is louder
+    // without the others, which counts once the worker has measured these same parts.
+    const measured = placesOf(sound.parts, sound.solo);
+    const same = heard.every(({ gain }, i) => gain > 0 === measured[i]!.gain > 0);
+    const peak = Math.max(
+      atMost(song, sound.parts, sound.peak, alone),
+      same ? atMost(heard, measured, sound.soloPeak, alone) : 0,
+    );
     set(this.#limit!.gain, peak > LOUDEST ? LOUDEST / peak : 1);
   }
 }
+
+/** Whether only volumes and positions differ, so that everything can go on playing. */
+const sameMusic = (before: SongSound, { parts, duration, beatTimes, endBeat }: SongSound) =>
+  parts.every((part, i) => !part.samples && part.id === before.parts[i]?.id) &&
+  parts.length === before.parts.length &&
+  duration === before.duration &&
+  endBeat === before.endBeat &&
+  beatTimes.length === before.beatTimes.length &&
+  beatTimes.every((time, i) => time === before.beatTimes[i]);
 
 /** False for the tests, which work out the sound without playing it. */
 const isLive = (context: BaseAudioContext): context is AudioContext =>

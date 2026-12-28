@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import type { SongIssue } from "../../shared/api";
+import type { Part } from "@flipbook-md/score/browser";
 import { beatAt, Player, timeAt } from "./player";
 import { SoundClient } from "./sound-client";
 
@@ -14,7 +15,7 @@ function precise(seconds: number): string {
 }
 
 /** A player that follows the song's text, and what keeps its newest version from being heard. */
-export function useSongPlayer(text: string) {
+export function useSongPlayer(text: string, parts: readonly Part[], solo: readonly string[]) {
   const [player] = useState(() => new Player());
   const [problem, setProblem] = useState<SongIssue | null>(null);
   const [client] = useState(
@@ -38,7 +39,9 @@ export function useSongPlayer(text: string) {
     },
     [client, player],
   );
-  useEffect(() => client.load(text), [client, text]);
+  // Volumes do not wait for the worker. It measures afterwards how loud the new mix is.
+  useEffect(() => player.mix(parts, solo), [player, parts, solo]);
+  useEffect(() => client.load(text, solo), [client, text, solo]);
   return { player, client, problem };
 }
 

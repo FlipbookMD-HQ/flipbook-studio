@@ -32,11 +32,12 @@ export class SoundClient {
     private readonly startWorker = start,
   ) {}
 
-  load(text: string) {
+  /** `solo` names the parts that are heard alone, so that their level is measured too. */
+  load(text: string, solo: readonly string[] = []) {
     this.#worker ??= this.#start();
     this.#version++;
     this.#wait();
-    this.#worker.postMessage({ type: "load", version: this.#version, text });
+    this.#worker.postMessage({ type: "load", version: this.#version, text, solo });
   }
 
   /** US-63: makes one note. A worker that stops meanwhile gives neither samples nor issues. */

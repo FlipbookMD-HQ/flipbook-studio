@@ -4981,3 +4981,94 @@ a.button.primary:active,
   display: block;
   pointer-events: none;
 }
+/* US-67: the mixer. */
+.mixer {
+  margin-top: 32px;
+}
+.strips {
+  margin: 12px 0 8px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  list-style: none;
+}
+.strips li {
+  display: grid;
+  grid-template-columns: minmax(80px, 150px) max-content 1fr;
+  gap: 8px 20px;
+  align-items: center;
+  padding: 8px 16px;
+}
+.strips li + li {
+  border-top: 1px solid var(--line);
+}
+.strips strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.strips li[data-silent] strong {
+  opacity: 0.5;
+}
+.strips fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 8px 24px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.strips .field {
+  margin: 0;
+}
+.strip-switches {
+  display: flex;
+  gap: 6px;
+}
+.strip-switches button:not(#_)[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-strong);
+  color: #fff;
+}
+.mixer-warning,
+.meter[data-loud] p {
+  color: var(--warn);
+}
+.meter-bar {
+  position: relative;
+  height: 14px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--panel);
+}
+.meter-level {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--ok) 70%, var(--warn) 80%, var(--danger) 82%);
+  clip-path: inset(0 calc(100% - var(--level, 0) * 100%) 0 0);
+}
+.meter-limit,
+.meter-peak {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--border-strong);
+}
+.meter-peak {
+  background: var(--text);
+}
+.meter p {
+  margin: 6px 0 0;
+}
+@media (max-width: 760px) {
+  .strips li {
+    grid-template-columns: 1fr max-content;
+  }
+  .strips fieldset {
+    grid-column: 1 / -1;
+  }
+}
