@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { dragWithKeys } from "./support/keyboard-drag";
 
 const STUDIO = "http://127.0.0.1:4394/";
 const WORKSPACE = path.resolve(".e2e-edit");
@@ -41,11 +42,7 @@ test.describe("folder deck", () => {
     const files = await slideFiles();
     const contents = await Promise.all(files.map((file) => read(`order-deck/slides/${file}`)));
     await page.getByRole("button", { name: "Move slide 1. First" }).focus();
-    // dnd-kit measures the list between steps, so give each key a moment.
-    for (const key of ["Space", "ArrowDown", "ArrowDown", "Space"]) {
-      await page.keyboard.press(key);
-      await page.waitForTimeout(150);
-    }
+    await dragWithKeys(page, ["ArrowDown", "ArrowDown"]);
     await expect(rows(page)).toHaveText(["⠿1. New slide", "⠿2. Second", "⠿3. First", "⠿4. Third"]);
     await expect
       .poll(manifestSlides)
@@ -104,10 +101,7 @@ test("a refused reorder rolls back and says why", async ({ page }) => {
   await fs.appendFile(manifest, "# edited elsewhere\n");
   const edited = await fs.readFile(manifest, "utf8");
   await page.getByRole("button", { name: /^Move slide 1\./ }).focus();
-  for (const key of ["Space", "ArrowDown", "Space"]) {
-    await page.keyboard.press(key);
-    await page.waitForTimeout(150);
-  }
+  await dragWithKeys(page, ["ArrowDown"]);
   await expect(page.getByRole("alert")).toContainText("The deck changed on disk");
   await expect(rows(page)).toHaveText(before);
   expect(await fs.readFile(manifest, "utf8")).toBe(edited);

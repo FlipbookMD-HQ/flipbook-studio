@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { LlmFixture } from "../test/support/llm-fixtures";
 import { startLlmStub, type LlmStub } from "../test/support/llm-stub";
 import { startStudio, stopStudio } from "./support/studio";
+import { dragWithKeys } from "./support/keyboard-drag";
 
 // US-17: undo and redo, on a Studio of its own (port 4406) with the LLM stub for the chat.
 const id = (relative: string) => Buffer.from(relative, "utf8").toString("base64url");
@@ -123,10 +124,7 @@ test("reorder and delete undo in order, from the keyboard outside the editor", a
   const start = await snapshot();
   await openSlide(page, S3);
   await page.getByRole("button", { name: /^Move slide 3\./ }).focus();
-  for (const key of ["Space", "ArrowUp", "Space"]) {
-    await page.keyboard.press(key);
-    await page.waitForTimeout(150);
-  }
+  await dragWithKeys(page, ["ArrowUp"]);
   await expect(undoButton(page)).toHaveAccessibleName("Undo: Reorder slides");
   const reordered = await snapshot();
 
