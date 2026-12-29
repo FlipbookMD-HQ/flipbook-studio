@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
-import { ApiRequestError, createSong } from "../api";
-import type { SongSummary } from "../../shared/api";
+import { ApiRequestError, createSong, createVideo } from "../api";
+import type { CreateSongRequest, SongSummary, VideoSummary } from "../../shared/api";
 import { slugify } from "./NewDeckDialog";
 
 /** "0:08", or "1:00". */
@@ -60,7 +60,78 @@ export function SongList({ songs, onCreate }: { songs: SongSummary[]; onCreate: 
   );
 }
 
-export function NewSongDialog({ onClose }: { onClose: () => void }) {
+/** US-87: the videos on the home page. */
+export function VideoList({ videos, onCreate }: { videos: VideoSummary[]; onCreate: (() => void) | null }) {
+  return (
+    <section className="song-section" aria-labelledby="videos-title">
+      <div className="canva-toolbar">
+        <h2 className="section-heading" id="videos-title">
+          Your videos
+        </h2>
+        {onCreate ? (
+          <button type="button" onClick={onCreate}>
+            + New video
+          </button>
+        ) : null}
+      </div>
+      {videos.length === 0 ? (
+        <p className="muted" data-testid="no-videos">
+          No videos in this folder yet. A video is a scene that moves with its own song.
+        </p>
+      ) : (
+        <ul className="deck-grid">
+          {videos.map((video) => (
+            <li
+              key={video.id}
+              className={video.error ? "deck-card broken" : "deck-card"}
+              data-testid="video-card"
+            >
+              <Link to={`/videos/${video.id}`} className="deck-card-link">
+                <div className="deck-body">
+                  <h2>{video.title}</h2>
+                  <p className="meta">
+                    {video.error
+                      ? "This video has a mistake. Open it to see how to fix it."
+                      : `${clock(video.duration)} · ${video.song ? "with a song" : "without a song"}`}
+                  </p>
+                  <div className="tags">
+                    <span className="tag">{video.path}</span>
+                    {video.error ? <span className="tag danger">Mistake</span> : null}
+                  </div>
+                </div>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+const NEW: Record<
+  "song" | "video",
+  {
+    intro: string;
+    create: (request: CreateSongRequest) => Promise<{ key: string[]; detail: object; to: string }>;
+  }
+> = {
+  song: {
+    intro: "It starts as a short song with three parts that you can change.",
+    create: async (request: CreateSongRequest) => {
+      const detail = await createSong(request);
+      return { key: ["song", detail.song.id], detail, to: `/songs/${detail.song.id}` };
+    },
+  },
+  video: {
+    intro: "It starts as a short scene that already moves with its own song. You can change both.",
+    create: async (request: CreateSongRequest) => {
+      const detail = await createVideo(request);
+      return { key: ["video", detail.video.id], detail, to: `/videos/${detail.video.id}` };
+    },
+  },
+};
+
+export function NewProjectDialog({ what, onClose }: { what: keyof typeof NEW; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -73,11 +144,11 @@ export function NewSongDialog({ onClose }: { onClose: () => void }) {
   }, []);
 
   const create = useMutation({
-    mutationFn: createSong,
-    onSuccess: async (detail) => {
-      queryClient.setQueryData(["song", detail.song.id], detail);
+    mutationFn: NEW[what].create,
+    onSuccess: async ({ key, detail, to }) => {
+      queryClient.setQueryData(key, detail);
       await queryClient.invalidateQueries({ queryKey: ["workspace"] });
-      navigate(`/songs/${detail.song.id}`);
+      navigate(to);
     },
   });
   const { error } = create;
@@ -93,8 +164,8 @@ export function NewSongDialog({ onClose }: { onClose: () => void }) {
   return (
     <dialog ref={dialog} className="dialog" aria-labelledby="new-song-title" onClose={onClose}>
       <form onSubmit={submit}>
-        <h2 id="new-song-title">New song</h2>
-        <p className="hint">It starts as a short song with three parts that you can change.</p>
+        <h2 id="new-song-title">New {what}</h2>
+        <p className="hint">{NEW[what].intro}</p>
         <label className="field">
           <span>Title</span>
           <input
@@ -127,7 +198,7 @@ export function NewSongDialog({ onClose }: { onClose: () => void }) {
             Cancel
           </button>
           <button type="submit" className="primary" disabled={create.isPending}>
-            Create song
+            Create {what}
           </button>
         </div>
       </form>

@@ -4634,6 +4634,31 @@ a.button.primary:active,
   overflow-x: auto;
   border-left: 3px solid var(--danger, #c9252d);
 }
+/* US-87: videos. */
+.mode-tabs button:not(#_)[aria-pressed="true"] {
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-strong);
+}
+.mode-tabs .tag {
+  margin-left: 0.5rem;
+}
+.song-settings input[type="color"] {
+  width: 100%;
+  height: 37px;
+}
+.scene-objects {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.scene-objects li {
+  padding: 10px 16px;
+  border: 1px solid var(--line, #d8d8d8);
+  border-radius: 10px;
+}
 /* Selects and numbers stand side by side here, so they look the same. */
 .song-settings .field > span,
 .song-settings .field > label {

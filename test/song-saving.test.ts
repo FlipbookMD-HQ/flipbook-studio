@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiError } from "../src/shared/api.js";
 import { SongDocument } from "../src/ui/song/document.js";
-import { SongSaver } from "../src/ui/song/saving.js";
+import { Saver } from "../src/ui/song/saving.js";
 
 const SONG = fs.readFileSync(new URL("../fixtures/songs/my-song/track.score.yml", import.meta.url), "utf8");
 
@@ -100,16 +100,16 @@ describe("saving", () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
       if (server.fail) throw server.fail;
     };
-    const saver = new SongSaver(
+    const saver = new Saver(
       {
-        async save(base, text) {
+        async save({ hash: base }, text) {
           await answer(`save ${base} ${text}`);
           if (base !== `#${server.file}`) throw "FILE_CONFLICT";
           server.file = text;
           server.copy = null;
           return { hash: `#${text}` };
         },
-        async putCopy(base, text) {
+        async putCopy({ hash: base }, text) {
           await answer(`copy ${base} ${text}`);
           server.copy = text;
         },

@@ -10,7 +10,7 @@ import {
 } from "react";
 import type { Score } from "@flipbook-md/score/browser";
 import * as arrange from "./blocks";
-import type { SongDocument } from "./document";
+import type { SongEdits } from "./document";
 import { NumberField, TextField } from "./fields";
 import { addPart, copyPart, freeId, removePart, renamePart } from "./parts";
 import { placeOf } from "./Pattern";
@@ -44,7 +44,7 @@ export function Timeline({
   player,
   readOnly,
 }: {
-  doc: SongDocument;
+  doc: SongEdits;
   score: Score;
   /** The chosen part. */
   index: number;
@@ -80,7 +80,7 @@ export function Timeline({
   /** Uses a new list of blocks for a part, and says where the block is now. */
   function change(p: number, next: arrange.Block[], block: number, drag: string | null = null) {
     // Read again: during a drag, the song may be newer than this page.
-    const now = doc.getState().score.parts[p]!;
+    const now = doc.score.parts[p]!;
     const problem = doc.edit((text) => arrange.setBlocks(text, p, next, last), drag);
     setRefused(problem);
     if (problem) return problem;

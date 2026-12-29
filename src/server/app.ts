@@ -14,8 +14,10 @@ import {
   AuthSetupRequestSchema,
   CreateDeckRequestSchema,
   CreateSongRequestSchema,
+  CreateVideoRequestSchema,
   ExportSongRequestSchema,
   SaveSongRequestSchema,
+  SaveVideoRequestSchema,
   CreateTeamUserRequestSchema,
   CSRF_HEADER,
   DeckAccessRuleSchema,
@@ -118,6 +120,8 @@ import { resolveInside } from "./paths.js";
 import { CoverPreviewCache, renderCoverPreview } from "./cover-preview.js";
 import { scanWorkspace } from "./workspace.js";
 import { SongDraftStore } from "./song-drafts.js";
+import { VideoDraftStore } from "./video-drafts.js";
+import { checkTexts, createVideo, saveVideo, videoDetail, videoDraftKey, videoFile } from "./videos.js";
 import { SongExports } from "./song-exports.js";
 import { checkSize, createWorkspaceSong, draftKey, findSong, saveSong, songDetail } from "./songs.js";
 import { importSource } from "./import.js";
@@ -143,6 +147,7 @@ import { VersionSlides } from "./history/slides.js";
 import { compareDeckVersions } from "./history/compare.js";
 
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const VIDEO_BODY_BYTES = 6 * 1024 * 1024;
 /** Room for multipart boundaries and headers around an 8 MB image. */
 export const UPLOAD_OVERHEAD_BYTES = 64 * 1024;
 /** How often expired uploaded sources are deleted (D24). */
@@ -209,6 +214,7 @@ export interface AppOptions {
   rateLimiter?: LoginRateLimiter;
   /** US-62: recovery copies of songs (default: in the OS config folder). */
   songDrafts?: SongDraftStore;
+  videoDrafts?: VideoDraftStore;
   /** US-73: test seam for exporting songs. */
   songExports?: SongExports;
 }
@@ -284,6 +290,8 @@ export function createApp(options: AppOptions) {
   const songDrafts = options.songDrafts ?? new SongDraftStore(path.join(configDir(), "song-drafts"));
   const songExports = options.songExports ?? new SongExports(log);
   void songDrafts.sweep().catch(() => {});
+  const videoDrafts = options.videoDrafts ?? new VideoDraftStore(path.join(configDir(), "video-drafts"));
+  void videoDrafts.sweep().catch(() => {});
   const journal = new DeckJournal();
   const kitJournal = new KitJournal();
   // US-23: version history. Git is checked once, at startup.
@@ -420,6 +428,33 @@ export function createApp(options: AppOptions) {
   });
   app.on(["POST", "PUT", "PATCH", "DELETE"], "/api/decks/:id/files/*", () => {
     throw new StudioError(403, "FORBIDDEN_ORIGIN", "Preview files are read-only.");
+  });
+
+  // US-87: pictures and characters of a video. The same rules as for deck files, but only for files
+  // that the scene uses.
+  app.get("/api/videos/:id/files/*", async (c) => {
+    const id = c.req.param("id");
+    if (mode === "team") {
+      await authenticateTeamRequest(c, true);
+      await requireDeckAccess(c, id);
+    }
+    const raw = new URL(c.req.url).pathname.slice(`/api/videos/${id}/files/`.length);
+    let src: string;
+    try {
+      src = decodeURIComponent(raw);
+    } catch {
+      throw new StudioError(404, "ASSET_NOT_FOUND", "This video uses no such file.");
+    }
+    const { absolute, type } = await videoFile(options.workspace, id, src);
+    return new Response(await fs.readFile(absolute), {
+      headers: {
+        "Content-Type": type,
+        "Content-Security-Policy": FILE_CSP,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
   });
 
   // US-30 (1.1.1): sandboxed slide-1 cover preview for workspace cards, Host-checked and LRU-cached.
@@ -651,10 +686,22 @@ export function createApp(options: AppOptions) {
       throw new StudioError(413, "SOURCE_TOO_LARGE", "Files can be at most 25 MB.");
     },
   });
+  // US-87: a scene and a song of 1 MB each, with what JSON adds to them.
+  const videoBodies = bodyLimit({
+    maxSize: VIDEO_BODY_BYTES,
+    onError: () => {
+      throw new StudioError(
+        413,
+        "PAYLOAD_TOO_LARGE",
+        "A scene and a song can have at most 1 MB of text each.",
+      );
+    },
+  });
   api.use("*", (c, next) => {
     if (c.req.method === "POST" && /^\/api\/decks\/[^/]+\/assets$/.test(c.req.path))
       return uploadBodies(c, next);
     if (c.req.method === "POST" && c.req.path === "/api/sources") return sourceBodies(c, next);
+    if (c.req.method === "PUT" && c.req.path.startsWith("/api/videos/")) return videoBodies(c, next);
     return smallBodies(c, next);
   });
   api.get("/workspace", async (c) => {
@@ -664,6 +711,7 @@ export function createApp(options: AppOptions) {
       const user = c.get("authUser")!;
       workspace.decks = workspace.decks.filter((d) => store.canAccessDeck(user, d.id));
       workspace.songs = workspace.songs.filter((s) => store.canAccessDeck(user, s.id));
+      workspace.videos = workspace.videos.filter((v) => store.canAccessDeck(user, v.id));
     }
     return c.json(workspace);
   });
@@ -1011,6 +1059,49 @@ export function createApp(options: AppOptions) {
     const id = c.req.param("id")!;
     await requireDeckAccess(c, id);
     await songDrafts.remove(await draftKey(options.workspace, id, actorKey(c)));
+    return c.body(null, 204);
+  });
+  // US-87: videos. The rules for songs apply: a folder that is also a deck has the deck's access.
+  api.post("/videos", requireEditor, async (c) => {
+    const id = await createVideo(options.workspace, CreateVideoRequestSchema.parse(await jsonBody(c)));
+    return c.json({ ...(await videoDetail(options.workspace, id)), draft: null }, 201);
+  });
+  api.get("/videos/:id", async (c) => {
+    const id = c.req.param("id");
+    await requireDeckAccess(c, id);
+    const detail = await videoDetail(options.workspace, id);
+    if (mode === "team" && c.get("authUser")!.role === "viewer") return c.json({ ...detail, draft: null });
+    const key = await videoDraftKey(options.workspace, id, actorKey(c));
+    const kept = await videoDrafts.read(key);
+    if (!kept) return c.json({ ...detail, draft: null });
+    // Only what was not saved after all.
+    const scene = kept.texts.scene?.text === detail.scene.text ? null : kept.texts.scene;
+    const song = kept.texts.song?.text === detail.song?.text ? null : kept.texts.song;
+    if (!scene && !song) await videoDrafts.remove(key);
+    return c.json({ ...detail, draft: scene || song ? { scene, song, savedAt: kept.savedAt } : null });
+  });
+  api.put("/videos/:id", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    const key = await videoDraftKey(options.workspace, id, actorKey(c));
+    const texts = SaveVideoRequestSchema.parse(await jsonBody(c));
+    const hashes = await saveVideo(options.workspace, id, texts);
+    // As for songs: the page sends everything that it changed, so nothing in the copy is needed.
+    await videoDrafts.remove(key).catch(() => {});
+    return c.json(hashes);
+  });
+  api.put("/videos/:id/draft", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    const texts = SaveVideoRequestSchema.parse(await jsonBody(c));
+    checkTexts(texts);
+    await videoDrafts.write(await videoDraftKey(options.workspace, id, actorKey(c)), { texts });
+    return c.body(null, 204);
+  });
+  api.delete("/videos/:id/draft", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    await videoDrafts.remove(await videoDraftKey(options.workspace, id, actorKey(c)));
     return c.body(null, 204);
   });
   // US-20: duplicate a deck beside itself.

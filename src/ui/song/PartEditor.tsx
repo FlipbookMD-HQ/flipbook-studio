@@ -1,5 +1,5 @@
 import type { Part, Score } from "@flipbook-md/score/browser";
-import type { SongDocument } from "./document";
+import type { SongEdits } from "./document";
 import { type SongValue, valueAt } from "./edit";
 import { type Change, ChoiceField, NumberField, TextField } from "./fields";
 import { Pattern } from "./Pattern";
@@ -64,7 +64,7 @@ export function PartEditor({
   player,
   readOnly,
 }: {
-  doc: SongDocument;
+  doc: SongEdits;
   score: Score;
   text: string;
   index: number;
@@ -249,7 +249,7 @@ function MelodyControls({
   melody,
   set,
 }: {
-  doc: SongDocument;
+  doc: SongEdits;
   text: string;
   index: number;
   melody: Part["melody"];
@@ -349,7 +349,7 @@ function Variations({
   tried,
   readOnly,
 }: {
-  doc: SongDocument;
+  doc: SongEdits;
   score: Score;
   index: number;
   tried: readonly number[];

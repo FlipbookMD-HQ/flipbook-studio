@@ -5,7 +5,6 @@ import { ApiRequestError, cancelJob, exportSong, followJob, getSongExport } from
 import { ErrorNotice } from "../screens/Shell";
 import { tooLoudBy } from "./mix";
 import type { Player } from "./player";
-import type { SongSaver } from "./saving";
 
 const WHAT: Record<string, string> = {
   wav: "the audio",
@@ -20,29 +19,39 @@ type Step =
   | { at: "done"; result: SongExport }
   | { at: "failed"; error: ApiError };
 
+/** How to save the song on the screen before it is exported. */
+export interface ExportSource {
+  /** The song's fingerprint in the file. */
+  hash: string;
+  dirty: boolean;
+  /** Studio does not answer. */
+  away: boolean;
+  /** Resolves when it is saved or refused. A conflict is shown by the page. */
+  save(signal: AbortSignal): Promise<{ hash: string; conflict: boolean; error: ApiError | null }>;
+  /** The song file is not the one that was opened. */
+  changedOutside(): void;
+}
+
 /** US-73: writes the saved song as audio, notes and timing. It says before what will be in them. */
 export function ExportDialog({
   id,
-  text,
   parts,
   solo,
-  saver,
+  source: { hash, dirty, away, save, changedOutside },
   player,
   onClose,
 }: {
   id: string;
-  /** The song on the screen. It cannot change while this window is open. */
-  text: string;
   parts: readonly Part[];
   solo: readonly string[];
-  saver: SongSaver;
+  /** The song on the screen. It cannot change while this window is open. */
+  source: ExportSource;
   player: Player;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const stop = useRef<AbortController | null>(null);
   const [step, setStep] = useState<Step>({ at: "ready" });
-  const { saved, away } = useSyncExternalStore(saver.subscribe, saver.getState);
   const { peak } = useSyncExternalStore(player.subscribe, () => player.level);
   useEffect(() => {
     if (!dialog.current!.open) dialog.current!.showModal();
@@ -52,18 +61,17 @@ export function ExportDialog({
 
   const start = () =>
     run(async (signal) => {
-      if (saver.getState().saved.text !== text) {
+      let wanted = hash;
+      if (dirty) {
         setStep({ at: "saving" });
-        const { conflict, error } = await saver.saveNow(text, signal);
-        if (conflict) return onClose(); // The window that compares both versions is open now.
-        if (error) {
-          saver.dismiss();
-          return setStep({ at: "failed", error });
-        }
+        const saved = await save(signal);
+        if (saved.conflict) return onClose(); // The window that compares both versions is open now.
+        if (saved.error) return setStep({ at: "failed", error: saved.error });
+        wanted = saved.hash;
       }
       signal.throwIfAborted();
       setStep({ at: "making", job: null, done: 0, total: 0 });
-      return (await exportSong(id, saver.getState().saved.hash)).jobId;
+      return (await exportSong(id, wanted)).jobId;
     });
 
   /** Starts an export, or joins one, and shows how it goes until it ends. */
@@ -99,7 +107,7 @@ export function ExportDialog({
               message: "Studio is not answering. Check that it is running, then try again.",
             };
       if (error.code !== "FILE_CONFLICT") return setStep({ at: "failed", error });
-      saver.changedOutside();
+      changedOutside();
       onClose();
     }
   }
@@ -114,7 +122,6 @@ export function ExportDialog({
   }, [id]);
 
   const busy = step.at === "saving" || step.at === "making";
-  const dirty = saved.text !== text;
   const muted = parts.filter((part) => part.mute);
   const alone = parts.filter((part) => solo.includes(part.id));
   const over = tooLoudBy(peak);

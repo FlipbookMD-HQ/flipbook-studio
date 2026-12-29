@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Score, Sound, Value } from "@flipbook-md/score/browser";
 import type { SongIssue } from "../../shared/api";
-import type { SongDocument } from "./document";
+import type { SongEdits } from "./document";
 import { type SongPath, type SongValue, valueAt } from "./edit";
 import { type Change, ChoiceField, NumberField, Slider, type SliderRange, TextField } from "./fields";
 import { noteName } from "./pitch";
@@ -48,7 +48,7 @@ export function SoundEditor({
   problem,
   readOnly,
 }: {
-  doc: SongDocument;
+  doc: SongEdits;
   score: Score;
   text: string;
   /** The chosen part. */
