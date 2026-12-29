@@ -5,6 +5,7 @@ import { TEMPLATES, loadPresentation, templateLibraryDirs, themeLibraryDirs } fr
 import type { ApiError, DeckSummary, KitRef, Workspace } from "../shared/api.js";
 import { encodeDeckId } from "./paths.js";
 import { deckKits } from "./kits.js";
+import { listSongs } from "./songs.js";
 
 export const TMP_DIR = ".flipbook-studio-tmp";
 
@@ -164,5 +165,5 @@ export async function scanLibrary(library: string): Promise<Workspace["library"]
 
 export async function scanWorkspace(root: string, library: string): Promise<Workspace> {
   const decks = await Promise.all((await findDecks(root)).map(summarize));
-  return { root, decks, library: await scanLibrary(library) };
+  return { root, decks, songs: await listSongs(root), library: await scanLibrary(library) };
 }

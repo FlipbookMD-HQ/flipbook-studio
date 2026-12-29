@@ -1,0 +1,172 @@
+# A finished 15-second track: it builds up, gets faster and ends on a chord.
+# Hear it with: flipbook score export examples/track.score.yml
+version: 1
+seed: 42
+duration: 15
+beatsPerBar: 4
+scale: { root: A2, mode: minor_pentatonic }
+
+# Slow for two bars, faster and faster for the next two, then steady. The track ends just after beat 28.
+tempo:
+  - { beat: 0, bpm: 100 }
+  - { beat: 8, bpm: 100 }
+  - { beat: 16, bpm: 124, curve: linear }
+
+sounds:
+  kick:
+    {
+      kind: additive,
+      partials: [2.5],
+      pitch: "30 * exp(-35 * t)",
+      envelope: { attack: 0.001, decay: 0.35, sustain: 0 },
+    }
+  snare:
+    {
+      kind: noise,
+      filter: band,
+      cutoff: "1200 + 3000 * exp(-30 * t)",
+      q: 0.7,
+      envelope: { attack: 0, decay: 0.2, sustain: 0 },
+    }
+  hat: { kind: noise, filter: high, cutoff: 9000, envelope: { attack: 0, decay: 0.05, sustain: 0 } }
+  bass:
+    {
+      kind: fm,
+      ratio: 1,
+      index: "2.5 * exp(-6 * t)",
+      envelope: { attack: 0.005, decay: 0.4, sustain: 0.6, release: 0.08 },
+    }
+  string: { kind: resonator, modes: [1, 2, 3, 4, 5, 6, 7, 8], decay: 1.8, envelope: { release: 0.3 } }
+  bell:
+    {
+      kind: fm,
+      ratio: 3.5,
+      index: "3 * velocity * exp(-5 * t)",
+      envelope: { attack: 0.002, decay: 1.5, sustain: 0, release: 1 },
+    }
+  # Gets brighter until the chord arrives.
+  riser:
+    {
+      kind: noise,
+      filter: band,
+      cutoff: "300 * exp(0.9 * t)",
+      q: 3,
+      envelope: { attack: 3.5, sustain: 1, release: 0.1 },
+    }
+  chord:
+    {
+      kind: additive,
+      partials: [1, "0.6 * exp(-t)", "0.4 * exp(-2 * t)", "0.3 * exp(-3 * t)"],
+      envelope: { attack: 0.01, decay: 1.9, sustain: 0 },
+    }
+
+parts:
+  # Bars 1 to 6: strings from the start, then a bell that answers them.
+  - id: strings
+    sound: string
+    gain: 0.9
+    pan: -0.4
+    to: 24
+    rhythm: { rule: euclidean, pulses: 9, steps: 16, gate: 0.6 }
+    melody: { rule: lsystem, axiom: A, grammar: { A: A+B, B: A--B }, iterations: 6, octaves: 1, octave: 1 }
+  - id: bell
+    sound: bell
+    gain: 0.6
+    pan: 0.4
+    from: 4
+    to: 24
+    rhythm: { rule: euclidean, pulses: 5, steps: 16, rotate: 2 }
+    melody: { rule: markov, order: 2, octaves: 2, octave: 2 }
+
+  # Bars 3 to 6: bass and drums.
+  - id: bass
+    sound: bass
+    from: 8
+    to: 24
+    rhythm: { rule: steps, pattern: "X..x..x.X..x..x." }
+    melody: { rule: notes, notes: [A1, A1, E2, G1, G1, D2, C2, C2, G1, D2, D2, A1] }
+  - {
+      id: kick,
+      sound: kick,
+      gain: 0.85,
+      from: 8,
+      to: 24,
+      rhythm: { rule: steps, pattern: "X...x...X..x...." },
+      melody: { rule: notes, notes: [A1] },
+    }
+  - {
+      id: hat,
+      sound: hat,
+      from: 8,
+      to: 24,
+      gain: 0.5,
+      pan: 0.2,
+      rhythm: { rule: euclidean, pulses: 11, steps: 16 },
+      melody: { rule: notes, notes: [A5] },
+    }
+  - {
+      id: snare,
+      sound: snare,
+      from: 12,
+      to: 24,
+      gain: 0.8,
+      rhythm: { rule: steps, pattern: "....X.......X..." },
+      melody: { rule: notes, notes: [A3] },
+    }
+  - {
+      id: riser,
+      sound: riser,
+      from: 16,
+      to: 24,
+      gain: 0.35,
+      rhythm: { rule: steps, pattern: x, step: 8, gate: 1 },
+      melody: { rule: notes, notes: [A3] },
+    }
+
+  # Bar 7: the last chord. It fades before the track ends.
+  - {
+      id: last-kick,
+      sound: kick,
+      gain: 0.85,
+      from: 24,
+      to: 28,
+      rhythm: { rule: steps, pattern: X, step: 4 },
+      melody: { rule: notes, notes: [A1] },
+    }
+  - {
+      id: last-low,
+      sound: chord,
+      from: 24,
+      to: 28,
+      rhythm: { rule: steps, pattern: X, step: 4 },
+      melody: { rule: notes, notes: [A2] },
+    }
+  - {
+      id: last-middle,
+      sound: chord,
+      from: 24,
+      to: 28,
+      gain: 0.6,
+      pan: -0.4,
+      rhythm: { rule: steps, pattern: X, step: 4 },
+      melody: { rule: notes, notes: [E3] },
+    }
+  - {
+      id: last-high,
+      sound: chord,
+      from: 24,
+      to: 28,
+      gain: 0.5,
+      pan: 0.4,
+      rhythm: { rule: steps, pattern: X, step: 4 },
+      melody: { rule: notes, notes: [C4] },
+    }
+  - {
+      id: last-bell,
+      sound: bell,
+      from: 24,
+      to: 28,
+      gain: 0.6,
+      rhythm: { rule: steps, pattern: X, step: 4 },
+      melody: { rule: notes, notes: [A5] },
+    }

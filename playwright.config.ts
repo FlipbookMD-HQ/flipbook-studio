@@ -15,7 +15,12 @@ const fresh = (workspace: string, port: number, source = "") => {
 
 export default defineConfig({
   testDir: "e2e",
-  use: { ...devices["Desktop Chrome"] },
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    // US-80: sound is made by the browser itself, so it is checked in all three.
+    { name: "firefox", use: { ...devices["Desktop Firefox"] }, testMatch: "sound.spec.ts" },
+    { name: "webkit", use: { ...devices["Desktop Safari"] }, testMatch: "sound.spec.ts" },
+  ],
   webServer: [
     studio("fixtures/ws", 4391),
     studio("fixtures/empty", 4392),
@@ -41,6 +46,12 @@ export default defineConfig({
     {
       ...studio(".e2e-blueprints", 4397),
       command: `"${process.execPath}" e2e/fresh-workspace.mjs .e2e-blueprints fixtures/ws && "${process.execPath}" e2e/fresh-workspace.mjs .e2e-bp-library && "${process.execPath}" bin/flipbook-studio.js .e2e-blueprints --no-open --port 4397 --library .e2e-bp-library`,
+    },
+    // US-61: songs, on a copy that the tests change.
+    // Its settings are fresh too, because they hold the recovery copies.
+    {
+      ...studio(".e2e-songs", 4425),
+      command: `"${process.execPath}" e2e/fresh-workspace.mjs .e2e-config/4425 && ${fresh(".e2e-songs", 4425, "fixtures/songs").command}`,
     },
     // Media kit editor: an empty workspace and a library with two templates and a blueprint.
     {

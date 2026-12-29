@@ -6,7 +6,7 @@
 
 Studio is the visual editor for [Flipbook MD](https://github.com/FlipbookMD-HQ/flipbook-md). Your decks stay plain files in a folder you choose, so they work with the `flipbook` command line too, and you can keep them in git. Nothing is uploaded anywhere. AI is optional. A model can run on your own machine, or you can connect Claude, OpenAI, or another HTTPS service and choose a model for each task.
 
-> **Version 0.3.2.** [Report a problem](https://github.com/FlipbookMD-HQ/flipbook-studio/issues).
+> **Version 0.7.0.** [What is new](docs/release-notes-v0.7.0.md). [Report a problem](https://github.com/FlipbookMD-HQ/flipbook-studio/issues).
 
 ## Quick start
 
@@ -40,6 +40,7 @@ Click **New deck**, give it a title, and start writing. Each slide has a form, a
 - **Start from a document** you already have: a Markdown, text or Word file.
 - **Style your decks** with themes, layouts on a 3×3 grid, and media kits that bundle a look with rules (a blueprint) Studio checks while you edit.
 - **Present** full screen, or **export** a PNG carousel for Instagram, X or LinkedIn, or an MP4 video.
+- **Make music** from simple rules, hear every change, and export it as audio. See [Your first song](docs/first-song.md).
 - **Duplicate** a deck or a kit to try a variation without touching the original.
 - **Save versions** of a deck with a short note, and see its past versions (uses git).
 - **Use AI, if you want:** rewrite a slide, generate a whole deck, draft a theme or kit, or chat about your deck. Every AI change is shown first, and you accept or reject it.
@@ -113,6 +114,17 @@ Studio first shows what it found: the title, the sections, the images it will ke
 </details>
 
 <details>
+<summary><strong>Songs</strong></summary>
+
+Songs live in the same folder as your decks. A song is a folder with a `project.yml` and a `track.score.yml`, or a single `<name>.score.yml` file. [Your first song](docs/first-song.md) goes from an empty folder to a finished file.
+
+- **Export** writes `track.wav`, `track.mid` and `beats.json` to the song's `build/` folder, or to `build/<name>/` for a single file. They are the same files that `flipbook score export` makes with the same version of Flipbook Score.
+- **Muted parts are left out** of the export. Solo changes only what you hear in Studio.
+- **Cancelling is safe:** the files of the last export stay complete.
+
+</details>
+
+<details>
 <summary><strong>Duplicate decks and kits</strong></summary>
 
 - **Decks:** **Duplicate** on a deck's card or screen saves a copy next to the original, named `<name>-copy`, and opens it. Exports in `dist/`, hidden files such as `.git`, and symlinks aren't copied.
@@ -174,7 +186,7 @@ Studio only listens on `127.0.0.1`, so other computers can't reach it.
 
 | What                                                   | Where                                                                                                                            |
 | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| Your decks                                             | The folder you open                                                                                                              |
+| Your decks and songs                                   | The folder you open                                                                                                              |
 | Themes, templates, blueprints and kits                 | `~/Documents/flipbook` (or `--library`, or `FLIPBOOK_HOME`)                                                                      |
 | Settings, including the AI model and provider API keys | `~/Library/Application Support/flipbook-studio` on macOS, `~/.config/flipbook-studio` on Linux (or `FLIPBOOK_STUDIO_CONFIG_DIR`) |
 | Temporary files during imports and AI runs             | `.flipbook-studio-tmp/` in the open folder, cleaned up automatically                                                             |
@@ -192,7 +204,7 @@ npm uninstall -g @flipbook-md/studio
 To try a specific version without installing it, use its link from the [releases page](https://github.com/FlipbookMD-HQ/flipbook-studio/releases):
 
 ```sh
-npx https://github.com/FlipbookMD-HQ/flipbook-studio/releases/download/v0.3.2/flipbook-studio.tgz ~/decks
+npx https://github.com/FlipbookMD-HQ/flipbook-studio/releases/download/v0.7.0/flipbook-studio.tgz ~/decks
 ```
 
 ### Troubleshooting
