@@ -102,9 +102,13 @@ export const toDb = (level: number) => 20 * Math.log10(level);
 export const tooLoudBy = (peak: number) => (peak > LOUDEST ? toDb(peak / LOUDEST) : 0);
 
 /** Solo stays on a part that gets another name. */
-export function followNames(solo: readonly string[], before: Score["parts"], after: Score["parts"]) {
+export function followNames(
+  solo: readonly string[],
+  before: Readonly<Score["parts"]>,
+  after: Readonly<Score["parts"]>,
+) {
   if (before.length !== after.length) return solo;
-  const has = (parts: Score["parts"], id: string) => parts.some((part) => part.id === id);
+  const has = (parts: Readonly<Score["parts"]>, id: string) => parts.some((part) => part.id === id);
   return solo.map((id) => {
     const next = after[before.findIndex((part) => part.id === id)]?.id;
     return next && !has(after, id) && !has(before, next) ? next : id;

@@ -13,13 +13,15 @@ const fresh = (workspace: string, port: number, source = "") => {
   return { ...server, command: `node e2e/fresh-workspace.mjs ${workspace} ${source} && ${server.command}` };
 };
 
+const IN_ALL = ["sound.spec.ts", "video-preview.spec.ts"];
+
 export default defineConfig({
   testDir: "e2e",
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    // US-80: sound is made by the browser itself, so it is checked in all three.
-    { name: "firefox", use: { ...devices["Desktop Firefox"] }, testMatch: "sound.spec.ts" },
-    { name: "webkit", use: { ...devices["Desktop Safari"] }, testMatch: "sound.spec.ts" },
+    // US-80, US-89: sound and scenes are made by the browser itself, so they are checked in all three.
+    { name: "firefox", use: { ...devices["Desktop Firefox"] }, testMatch: IN_ALL },
+    { name: "webkit", use: { ...devices["Desktop Safari"] }, testMatch: IN_ALL },
   ],
   webServer: [
     studio("fixtures/ws", 4391),

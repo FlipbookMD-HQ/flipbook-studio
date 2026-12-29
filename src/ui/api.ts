@@ -271,6 +271,9 @@ export const deleteSongDraft = (id: string) =>
   songFetch(`${songUrl(id)}/draft`, z.undefined(), { method: "DELETE" });
 
 const videoUrl = (id: string) => `/api/videos/${encodeURIComponent(id)}`;
+/** A picture, character or track of a video. Another `version` makes the browser load it again. */
+export const videoFileUrl = (id: string, src: string, version = "") =>
+  `${videoUrl(id)}/files/${src.split("/").map(encodeURIComponent).join("/")}?v=${encodeURIComponent(version)}`;
 export const getVideo = (id: string) => songFetch(videoUrl(id), VideoDetailSchema);
 export const createVideo = (request: CreateSongRequest) =>
   apiFetch("/api/videos", VideoDetailSchema, { method: "POST", body: JSON.stringify(request) });

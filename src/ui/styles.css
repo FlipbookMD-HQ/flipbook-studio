@@ -4659,6 +4659,66 @@ a.button.primary:active,
   border: 1px solid var(--line, #d8d8d8);
   border-radius: 10px;
 }
+/* US-89: the scene. Both formats have the same height, and fit side by side. */
+.scene-preview {
+  margin: 16px 0 0;
+}
+.scene-preview-bar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.scene-preview-bar button:not(#_)[aria-pressed="true"] {
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+.scene-pictures {
+  --height: min(54vh, 560px);
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  max-width: calc(var(--height) * 2.3403 + 12px);
+  margin: 0 auto;
+}
+.scene-pictures figure {
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #0b1020;
+}
+.scene-pictures [data-format="9x16"] {
+  flex: 0.5625 1 0;
+  max-width: calc(var(--height) * 0.5625);
+  aspect-ratio: 9 / 16;
+}
+.scene-pictures [data-format="16x9"] {
+  flex: 1.7778 1 0;
+  max-width: calc(var(--height) * 1.7778);
+  aspect-ratio: 16 / 9;
+}
+.scene-pictures canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.scene-pictures figure > div {
+  height: 100%;
+}
+.scene-pictures figcaption {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #c9d2ee;
+}
+.transport + .mode-tabs {
+  margin-top: 16px;
+}
+.scene-slow button {
+  margin-right: 6px;
+}
 /* Selects and numbers stand side by side here, so they look the same. */
 .song-settings .field > span,
 .song-settings .field > label {

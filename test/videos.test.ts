@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createProject } from "@flipbook-md/motion";
+import { VERSION_PREVIEW_CSP } from "../src/server/app.js";
 import { AuthStore } from "../src/server/auth/store.js";
 import { ReplaceConflict, ReplaceFailed, replaceFiles } from "../src/server/replace-files.js";
 import { SettingsStore } from "../src/server/settings.js";
@@ -171,6 +172,28 @@ describe("opening a video", () => {
   });
 });
 
+describe("the page rules (US-89)", () => {
+  it("allow blob: for pictures and loaded data, and nothing else new", async () => {
+    const uiDir = await tempDir();
+    await write(uiDir, { "index.html": "<p>shell</p>" });
+    const app = await makeApp(await tempDir(), [], { uiDir });
+    const page = await app.request(`http://127.0.0.1:${PORT}/videos/x`, { headers: headers() });
+    // The whole rule, so that every later change is noticed.
+    const [images, data] = ["img-src 'self' data:", "connect-src 'self'"];
+    const rest = {
+      before: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';",
+      fonts: "font-src 'self' data: https: http:;",
+      after: "frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    };
+    expect(page.headers.get("content-security-policy")).toBe(
+      `${rest.before} ${images} blob: https: http:; ${rest.fonts} ${data} blob:; ${rest.after}`,
+    );
+    expect(VERSION_PREVIEW_CSP).toBe(
+      `${rest.before} ${images} https: http:; ${rest.fonts} ${data}; ${rest.after}; sandbox`,
+    );
+  });
+});
+
 describe("the files of a video", () => {
   it("serves only what the scene uses, with a fixed type", async () => {
     const { send, root } = await setup();
@@ -181,6 +204,23 @@ describe("the files of a video", () => {
     const bytes = Buffer.from(await robot.arrayBuffer());
     expect(sha(bytes)).toBe(sha(await fs.readFile(path.join(root, "clip/assets/robot.glb"))));
     for (const other of ["project.yml", "track.score.yml", "build/track.wav", "..%2Fsecret", "%E0%A4%A"])
+      expect((await send("GET", `${VIDEO}/files/${other}`)).status, other).toBe(404);
+  });
+
+  it("serves the exported track only when the project has no song (US-89)", async () => {
+    const { send, open } = await setup({
+      "clip/project.yml": "version: 1\ntitle: My clip\nscenes: [main.scene.yml]\n",
+    });
+    expect((await open()).files.find(({ type }) => type === "timing")).toMatchObject({
+      src: "build/beats.json",
+      problem: null,
+    });
+    const timing = await send("GET", `${VIDEO}/files/build/beats.json?v=1`);
+    expect([timing.status, timing.headers.get("content-type")]).toEqual([200, "application/json"]);
+    const track = await send("GET", `${VIDEO}/files/build/track.wav`);
+    expect([track.status, track.headers.get("content-type")]).toEqual([200, "audio/wav"]);
+    expect((await track.arrayBuffer()).byteLength).toBeGreaterThan(1000);
+    for (const other of ["build/other.wav", "track.score.yml", "build"])
       expect((await send("GET", `${VIDEO}/files/${other}`)).status, other).toBe(404);
   });
 

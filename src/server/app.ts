@@ -153,9 +153,12 @@ export const UPLOAD_OVERHEAD_BYTES = 64 * 1024;
 /** How often expired uploaded sources are deleted (D24). */
 const SOURCE_SWEEP_MS = 5 * 60 * 1000;
 
-export const UI_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; " +
-  "font-src 'self' data: https: http:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+const pageRules = (blob: "" | " blob:") =>
+  `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:${blob} https: http:; ` +
+  `font-src 'self' data: https: http:; connect-src 'self'${blob}; ` +
+  "frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+/** US-89 (D92): the pictures inside a character reach the preview of a scene as `blob:`. */
+export const UI_CSP = pageRules(" blob:");
 /** US-80 (D83): only the sound worker may run WebAssembly, and it can load nothing from other sites. */
 export const SOUND_WORKER_CSP =
   "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
@@ -166,7 +169,7 @@ export const COVER_PREVIEW_CSP =
   "default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; font-src 'self' data: https: http:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox";
 
 /** US-27: a version preview opened on its own gets the UI's CSP plus the preview iframe's sandbox. */
-export const VERSION_PREVIEW_CSP = `${UI_CSP}; sandbox`;
+export const VERSION_PREVIEW_CSP = `${pageRules("")}; sandbox`;
 
 const STATIC_TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
@@ -430,7 +433,7 @@ export function createApp(options: AppOptions) {
     throw new StudioError(403, "FORBIDDEN_ORIGIN", "Preview files are read-only.");
   });
 
-  // US-87: pictures and characters of a video. The same rules as for deck files, but only for files
+  // US-87: pictures and characters of a video, and its exported track (US-89). The same rules as for deck files, but only for files
   // that the scene uses.
   app.get("/api/videos/:id/files/*", async (c) => {
     const id = c.req.param("id");

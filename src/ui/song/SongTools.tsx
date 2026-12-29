@@ -7,19 +7,18 @@ import type { Settle } from "./editing";
 import { ExportDialog, type ExportSource } from "./ExportDialog";
 import { NumberField } from "./fields";
 import { Mixer } from "./Mixer";
-import { followNames } from "./mix";
 import { PartEditor } from "./PartEditor";
 import { noteName } from "./pitch";
 import { SoundEditor } from "./SoundEditor";
 import { Timeline } from "./Timeline";
-import { Transport, useSongPlayer } from "./Transport";
+import type { SongSoundControls } from "./Transport";
 import { clock } from "../screens/SongList";
 
 /** From A0 to C6: lower or higher scales leave no room for the parts. */
 const ROOTS = Array.from({ length: 64 }, (_, i) => i + 21);
 const counted = (count: number, what: string) => `${count} ${what}${count === 1 ? "" : "s"}`;
 
-/** Everything that plays and changes a song, for its own page and for the page of a video. */
+/** Everything that changes a song, for its own page and for the page of a video. */
 export function SongTools({
   id,
   doc,
@@ -28,6 +27,7 @@ export function SongTools({
   tried,
   readOnly,
   settleRef,
+  sound,
   exporting,
   onExported,
 }: {
@@ -39,20 +39,14 @@ export function SongTools({
   readOnly: boolean;
   /** Set while these tools are on the page. */
   settleRef: RefObject<Settle | null>;
+  /** Plays the song. Its controls are on the page. */
+  sound: SongSoundControls;
   /** Opens the export window. */
   exporting: ExportSource | null;
   /** The export window was closed. */
   onExported: () => void;
 }) {
-  /** US-67: the parts that are heard alone. Only for listening, so it is not part of the song. */
-  const [solo, setSolo] = useState<{ ids: readonly string[]; parts: Score["parts"] }>({
-    ids: [],
-    parts: score.parts,
-  });
-  if (solo.parts !== score.parts) {
-    setSolo({ ids: followNames(solo.ids, solo.parts, score.parts), parts: score.parts });
-  }
-  const { player, client, problem } = useSongPlayer(text, score.parts, solo.ids);
+  const { player, client, problem, solo, setSolo } = sound;
   useEffect(() => {
     settleRef.current = (then) => client.whenAnswered(then);
     return () => {
@@ -96,13 +90,12 @@ export function SongTools({
         <ExportDialog
           id={id}
           parts={score.parts}
-          solo={solo.ids}
+          solo={solo}
           source={exporting}
           player={player}
           onClose={onExported}
         />
       ) : null}
-      <Transport player={player} problem={problem} beatsPerBar={score.beatsPerBar} />
       <fieldset className="song-settings" disabled={readOnly}>
         <legend>Song</legend>
         <NumberField
@@ -186,14 +179,7 @@ export function SongTools({
         player={player}
         readOnly={readOnly}
       />
-      <Mixer
-        doc={doc}
-        score={score}
-        solo={solo.ids}
-        onSolo={(ids) => setSolo({ ids, parts: score.parts })}
-        player={player}
-        readOnly={readOnly}
-      />
+      <Mixer doc={doc} score={score} solo={solo} onSolo={setSolo} player={player} readOnly={readOnly} />
       <PartEditor
         key={score.parts[index]!.id}
         doc={doc}
