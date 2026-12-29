@@ -325,6 +325,28 @@ test("on a slow computer, the sound goes on and the page explains it", async ({ 
   await expect(picture(page, "16x9")).toHaveCount(0);
 });
 
+test("on a busy computer, Song and other pages still open while it plays", async ({ page }) => {
+  await page.addInitScript(() => {
+    // Every picture keeps the page busy for 50 ms, and the next one comes right after it.
+    const own = window.requestAnimationFrame.bind(window);
+    let last = 0;
+    window.requestAnimationFrame = (then) =>
+      own((now) => {
+        if (now !== last) for (const end = performance.now() + 50; performance.now() < end;);
+        last = now;
+        then(now);
+      });
+  });
+  await openReady(page);
+  await play(page).click();
+  await expect.poll(() => position(page)).toBeGreaterThan(0.3);
+  await page.getByRole("button", { name: "Song", exact: true }).click();
+  await expect(page.getByLabel("Tempo")).toBeVisible({ timeout: 3000 });
+  await expect(stop(page)).toBeVisible();
+  await page.getByRole("link", { name: "Themes" }).click();
+  await expect(page.getByRole("heading", { name: "Themes", level: 1 })).toBeVisible({ timeout: 3000 });
+});
+
 test("keeps the page while a file is missing, and shows the file when it is back", async ({ page }) => {
   await writeFile(file(SCENE), plain());
   await rm(file(ROBOT));
