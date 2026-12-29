@@ -11,12 +11,17 @@ export interface ExportWork {
   step: SharedArrayBuffer;
 }
 export type ExportAnswer = { files: string[]; warnings: Issue[] } | { issues: Issue[] };
+/** US-82: the parts of the song that are ready. */
+export interface ExportProgress {
+  done: number;
+  total: number;
+}
 
 const { score, dir, step } = workerData as ExportWork;
 const [MAKING, WRITING] = [0, 1];
 
 try {
-  const track = await renderScore(score);
+  const track = await renderScore(score, { onProgress: answer });
   // From here on, this thread must not be stopped from outside: files are being replaced.
   // If the export was cancelled a moment ago, nothing is written at all.
   if (Atomics.compareExchange(new Int32Array(step), 0, MAKING, WRITING) === MAKING) {
@@ -32,6 +37,6 @@ try {
   parentPort!.close();
 }
 
-function answer(message: ExportAnswer) {
+function answer(message: ExportAnswer | ExportProgress) {
   parentPort!.postMessage(message);
 }

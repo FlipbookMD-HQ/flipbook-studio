@@ -26,7 +26,7 @@ const scoreOf = (text: string): Score => {
 const notesOf = (text: string, id: string) => engine.plan(scoreOf(text)).notes.filter((n) => n.part === id);
 const heard = (text: string) => {
   const score = scoreOf(text);
-  return new Map(score.parts.map(({ id }) => [id, engine.renderPart(score, id)]));
+  return new Map(score.parts.map(({ id }) => [id, engine.renderSection(score, id, 0, 300 * 48_000).samples]));
 };
 
 it.each([
@@ -136,6 +136,26 @@ describe("blocks", () => {
     const all = notesOf(MINE, "lead").filter((n) => n.time < 4 * beat);
     expect(first.map((n) => n.pitch)).toEqual(all.map((n) => n.pitch));
   });
+});
+
+it("counts the blocks that go past the end of a song", () => {
+  const part = (blocks: arrange.Block[]) => ({ ...scoreOf(MINE).parts[0]!, blocks }) as never;
+  const parts = [
+    part([
+      { from: 0, to: 4 },
+      { from: 6, to: 9 },
+      { from: 8, to: null },
+    ]),
+    part([{ from: 0, to: null }]),
+    part([
+      { from: 0, to: 8 },
+      { from: 12, to: 14 },
+    ]),
+  ];
+  expect(arrange.blocksPast(parts, 14)).toBe(0);
+  expect(arrange.blocksPast(parts, 9)).toBe(1);
+  expect(arrange.blocksPast(parts, 8)).toBe(3);
+  expect(arrange.blocksPast(parts, 7.5)).toBe(4);
 });
 
 describe("the list of parts", () => {

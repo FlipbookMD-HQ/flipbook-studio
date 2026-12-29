@@ -12,7 +12,7 @@ import {
 } from "../src/ui/song/sound.js";
 import { loudest } from "../src/ui/song/mix.js";
 import { SoundClient, type WorkerLike } from "../src/ui/song/sound-client.js";
-import { beatAt, timeAt } from "../src/ui/song/player.js";
+import { beatAt, sectionsFor, timeAt } from "../src/ui/song/player.js";
 
 const wasm = fs.readFileSync(fileURLToPath(import.meta.resolve("@flipbook-md/score/engine.wasm")));
 const real = await createEngine(wasm);
@@ -29,117 +29,209 @@ parts:
   - { id: c, rhythm: { rule: steps, pattern: "..x." }, melody: { rule: markov } }
 `;
 
+type Answer<T extends SoundAnswer["type"]> = Extract<SoundAnswer, { type: T }>;
+
+/** A worker's inside, and a page that asks for what it does not have yet. */
 function setup(change: Partial<Engine> = {}) {
   const answers: SoundAnswer[] = [];
-  const renderPart = vi.fn(real.renderPart);
-  const make = createSoundMaker({ ...real, renderPart, ...change }, (answer) => void answers.push(answer));
+  const renderSection = vi.fn(change.renderSection ?? real.renderSection);
+  const make = createSoundMaker({ ...real, ...change, renderSection }, (answer) => void answers.push(answer));
+  const all = <T extends SoundAnswer["type"]>(type: T) =>
+    answers.filter((answer): answer is Answer<T> => answer.type === type);
   let version = 0;
-  const load = async (text: string) => {
-    renderPart.mockClear();
-    await make({ type: "load", version: ++version, text });
-    const last = answers.at(-1)!;
+  const load = async (text: string, solo: string[] = []) => {
+    renderSection.mockClear();
+    answers.length = 0;
+    await make({ type: "load", version: ++version, text, solo });
     return {
-      answer: last,
-      made: renderPart.mock.calls.map(([, id]) => id),
-      sent:
-        last.type === "sound" ? last.sound.parts.filter((part) => part.samples).map((part) => part.id) : [],
+      made: [...new Set(renderSection.mock.calls.map(([, id]) => id))],
+      sections: renderSection.mock.calls.length,
+      plan: all("plan").at(-1)!,
+      measured: all("measured").at(-1)!,
+      problem: all("problem").at(-1)?.issues[0],
     };
   };
-  return { load, make, answers, renderPart };
+  const want = async (sound: SongSound, ...indexes: number[]) => {
+    const pieces = sound.parts.map(({ piece }) => piece);
+    await make({ type: "want", sections: indexes.map((index) => ({ index, pieces })) });
+    return all("section");
+  };
+  return { load, want, make, answers, all, renderSection };
 }
+/** 10 seconds: two whole sections and a half. */
+const LONG = SONG.replace("duration: 1\n", "duration: 10\n");
 
 describe("the sound maker", () => {
   it("makes every part once, then only the parts that change", async () => {
     const { load } = setup();
-    expect(await load(SONG)).toMatchObject({ made: ["a", "b", "c"], sent: ["a", "b", "c"] });
-    expect(await load(`${SONG}# a comment\n`)).toMatchObject({ made: [], sent: [] });
+    expect((await load(SONG)).made).toEqual(["a", "b", "c"]);
+    expect((await load(`${SONG}# a comment\n`)).made).toEqual([]);
     const one = SONG.replace('"x..."', '"xx.."');
-    expect(await load(one)).toMatchObject({ made: ["b"], sent: ["b"] });
-    const shared = one.replace("[1, 0.5]", "[1, 0.2]");
-    expect(await load(shared)).toMatchObject({ made: ["a", "b"], sent: ["a", "b"] });
-    expect(await load(shared.replace("seed: 1", "seed: 2"))).toMatchObject({ made: ["a", "b", "c"] });
+    expect((await load(one)).made).toContain("b");
+    // Undo brings back what is still known.
+    expect((await load(SONG)).made).toEqual([]);
   });
 
-  it("sends the engine's notes, and keeps a muted part ready but silent", async () => {
+  it("names the sound of a part, and the name changes only with the sound", async () => {
     const { load } = setup();
-    const before = ((await load(SONG)).answer as { sound: SongSound }).sound;
-    expect(before.notes).toEqual(real.plan(real.parse(SONG).score!).notes);
-    const { made, answer } = await load(SONG.replace("id: a,", "id: a, mute: true,"));
-    const after = (answer as { sound: SongSound }).sound;
+    const names = async (text: string) => (await load(text)).plan.sound.parts.map(({ piece }) => piece);
+    const first = await names(SONG);
+    expect(new Set(first).size).toBe(3);
+    expect(await names(SONG.replace("gain: 0.5, pan: -1", "gain: 2, pan: 0"))).toEqual(first);
+    expect(await names(SONG.replace("id: a,", "id: a, mute: true,"))).toEqual(first);
+    const shared = await names(SONG.replace("[1, 0.5]", "[1, 0.2]"));
+    expect(shared.map((name, i) => name === first[i])).toEqual([false, false, true]);
+    const seeded = await names(SONG.replace("id: c,", "id: c, seed: 5,"));
+    expect(seeded.map((name, i) => name === first[i])).toEqual([true, true, false]);
+    const other = setup();
+    expect((await other.load(SONG)).plan.sound.parts[0]!.piece).not.toBe(first[0]);
+  });
+
+  it("sends the engine's notes before any sound", async () => {
+    const { load, answers } = setup();
+    const { plan } = await load(SONG);
+    expect(answers[0]).toBe(plan);
+    expect(plan.sound.notes).toEqual(real.plan(real.parse(SONG).score!).notes);
+    expect(plan.sound).toMatchObject({ duration: 1, version: 1 });
+    const muted = (await load(SONG.replace("id: a,", "id: a, mute: true,"))).plan.sound;
+    expect(muted.parts[0]).toMatchObject({ id: "a", gain: 0 });
+    expect(muted.notes).toEqual(plan.sound.notes);
+  });
+
+  it("gives sections that join into what the engine makes of the whole song", async () => {
+    const { load, want } = setup();
+    const { sound } = (await load(LONG)).plan;
+    const sections = await want(sound, 0, 1, 2);
+    const { score } = real.parse(LONG);
+    expect(sections.map(({ section }) => section.index)).toEqual([0, 1, 2]);
+    for (const { id, piece } of sound.parts) {
+      const joined = sections.flatMap(({ section }) => [
+        ...section.pieces.find((own) => own.piece === piece)!.samples,
+      ]);
+      const whole = real.renderSection(score!, id, 0, 10 * 48_000).samples;
+      expect(Buffer.compare(Buffer.from(Float32Array.from(joined).buffer), Buffer.from(whole.buffer))).toBe(
+        0,
+      );
+    }
+  });
+
+  it("makes first what is asked for, and a jump replaces what was asked before", async () => {
+    const { make, want, all } = setup();
+    const load = make({ type: "load", version: 1, text: LONG });
+    while (!all("plan").length) await new Promise((resolve) => setTimeout(resolve, 1));
+    const { sound } = all("plan")[0]!;
+    const first = want(sound, 1, 0);
+    const second = want(sound, 2);
+    await Promise.all([load, first, second]);
+    expect(all("section").map(({ section }) => section.index)).toEqual([2]);
+    // Everything was measured all the same, once.
+    expect(all("measured").at(-1)).toMatchObject({ complete: true, level: { exact: true } });
+    expect(all("making")).toHaveLength(9);
+  });
+
+  it("makes only the part that changed, where the song plays", async () => {
+    const { load, want, all, answers, make, renderSection } = setup();
+    await want((await load(LONG)).plan.sound, 0, 1);
+    renderSection.mockClear();
+    answers.length = 0;
+    const loading = make({ type: "load", version: 2, text: LONG.replace('"x..."', '"xx.."') });
+    while (!all("plan").length) await new Promise((resolve) => setTimeout(resolve, 1));
+    const { piece } = all("plan")[0]!.sound.parts[1]!;
+    await make({ type: "want", sections: [{ index: 1, pieces: [piece] }] });
+    await loading;
+    const until = answers.findIndex((answer) => answer.type === "section");
+    const before = answers.slice(0, until).filter((answer) => answer.type === "making");
+    // At most one piece of other work was under way when the wish arrived.
+    expect(before.length).toBeLessThanOrEqual(2);
+    expect(before.at(-1)).toMatchObject({ part: "b" });
+    expect(all("section")[0]!.section.pieces.map((own) => own.piece)).toEqual([piece]);
+  });
+
+  it("makes nothing for volume and position in what is near, but works out the new level", async () => {
+    const { load, want } = setup();
+    const before = await load(SONG);
+    await want(before.plan.sound, 0);
+    const { made, measured } = await load(SONG.replace("gain: 0.5, pan: -1", "gain: 2, pan: 0"));
     expect(made).toEqual([]);
-    expect(after.parts[0]).toMatchObject({ id: "a", gain: 0 });
-    expect(after.notes).toEqual(before.notes);
-    expect(after.peak).not.toBe(before.peak);
+    expect(measured.level.peak).toBeGreaterThan(before.measured.level.peak);
+    expect(measured.level.alone).toEqual(before.measured.level.alone);
   });
 
-  it("makes only the part with a new seed", async () => {
+  it("never expects less than a louder mix can reach, before it was measured", async () => {
     const { load } = setup();
-    await load(SONG);
-    expect(await load(SONG.replace("id: c,", "id: c, seed: 5,"))).toMatchObject({ made: ["c"], sent: ["c"] });
+    const loud = LONG.replace("gain: 0.5", "gain: 4");
+    const quiet = await load(LONG);
+    const { plan, measured } = await load(loud);
+    expect(plan.level).toMatchObject({ exact: false });
+    expect(measured.level.peak).toBeGreaterThan(quiet.measured.level.peak);
+    expect(plan.level.peak).toBeGreaterThanOrEqual(measured.level.peak);
+    // Quieter again: the old level stays until it is certain. This mix is still known.
+    expect((await load(LONG)).plan.level).toEqual(quiet.measured.level);
   });
 
-  it("makes nothing for volume and position, but works out the new level", async () => {
-    const { load } = setup();
-    const before = (await load(SONG)).answer as { sound: SongSound };
-    const { made, sent, answer } = await load(SONG.replace("gain: 0.5, pan: -1", "gain: 2, pan: 0"));
-    expect({ made, sent }).toEqual({ made: [], sent: [] });
-    const { sound } = answer as { sound: SongSound };
-    expect(sound.parts[0]).toEqual({ id: "a", gain: 2, pan: 0, peak: expect.any(Number) });
-    expect(sound.peak).toBeGreaterThan(before.sound.peak);
-  });
-
-  it("gives the same sound for a part as the engine does with the whole song", async () => {
-    const { load } = setup();
-    const { sound } = (await load(SONG)).answer as { sound: SongSound };
-    const { score } = real.parse(SONG);
-    for (const { id, samples } of sound.parts) expect(samples).toEqual(real.renderPart(score!, id));
-  });
-
-  it("finds the same loudest moment as an export", async () => {
-    const { load } = setup();
-    const text = SONG.replace("gain: 0.5", "gain: 4").replace("id: b,", "id: b, gain: 4, pan: 0.3,");
-    const { sound } = (await load(text)).answer as { sound: SongSound };
-    const { warnings } = await renderScore(real.parse(text).score!);
-    expect(warnings.map((warning) => warning.code)).toContain("LEVEL_REDUCED");
+  it("finds the same loudest moment and energy as an export, step by step", async () => {
+    const { load, all } = setup();
+    const text = LONG.replace("gain: 0.5", "gain: 4")
+      .replace("id: b,", "id: b, gain: 4, pan: 0.3,")
+      .replace("id: c,", "id: c, mute: true,");
+    const { measured } = await load(text);
+    const { warnings, timing } = await renderScore(real.parse(text).score!);
     const db = Number(/([\d.]+) dB/.exec(warnings.find((w) => w.code === "LEVEL_REDUCED")!.message)![1]);
-    expect(20 * Math.log10(sound.peak / 0.98)).toBeCloseTo(db, 1);
+    expect(20 * Math.log10(measured.level.peak / 0.98)).toBeCloseTo(db, 1);
+    expect(measured).toMatchObject({ complete: true, level: { exact: true } });
+    const { mix, parts } = measured.energy;
+    for (const id of ["a", "b", "c"]) expect([...parts[id]!]).toEqual(timing.energy.parts[id]);
+    expect(parts.c!.every((value) => value === 0)).toBe(true);
+    expect(mix).toHaveLength(timing.energy.mix.length);
+    for (const [i, value] of mix.entries())
+      expect(Math.abs(value - timing.energy.mix[i]!)).toBeLessThan(0.0011);
+    // It got better on the way, and the loudest moment never went down again.
+    const steps = all("measured");
+    expect(steps.length).toBeGreaterThan(1);
+    expect(steps.filter((step) => step.complete)).toHaveLength(1);
     expect(loudest([])).toBe(0);
   });
 
-  it("drops waiting work when a newer change arrives, and still sends all that changed", async () => {
-    const { make, answers, renderPart } = setup();
-    const texts = [SONG, SONG.replace("seed: 1", "seed: 2"), SONG.replace("seed: 1", "seed: 3")];
+  it("measures the parts that are heard alone", async () => {
+    const { load } = setup();
+    const { measured, plan } = await load(LONG, ["b"]);
+    expect(plan.sound.solo).toEqual(["b"]);
+    const { samples } = real.renderSection(real.parse(LONG).score!, "b", 0, 10 * 48_000);
+    const [left] = [Math.SQRT2 * Math.cos(Math.PI / 4)];
+    const alone = samples.reduce((most, value) => Math.max(most, Math.abs(value)), 0);
+    expect(measured.level.soloPeak).toBeCloseTo(alone * left, 6);
+    expect(measured.level.soloPeak).toBeLessThan(measured.level.peak);
+  });
+
+  it("drops waiting work when a newer change arrives", async () => {
+    const { make, all, renderSection } = setup();
+    const texts = [1, 2, 3].map((seed) => SONG.replace("seed: 1", `seed: ${seed}`));
     await Promise.all(texts.map((text, i) => make({ type: "load", version: i + 1, text })));
-    const sounds = answers.filter((answer) => answer.type === "sound");
-    expect(sounds.map((answer) => answer.version)).toEqual([3]);
-    expect(sounds[0]!.sound.parts.every((part) => part.samples)).toBe(true);
-    expect(renderPart.mock.calls.length).toBeLessThan(6);
+    expect(all("plan").map((answer) => answer.version)).toEqual([3]);
+    expect(renderSection.mock.calls).toHaveLength(3);
   });
 
   it("explains mistakes, also in formulas and in how they play, and then goes on", async () => {
-    const { load } = setup();
-    await load(SONG);
-    const code = async (text: string) => {
-      const { answer } = await load(text);
-      return answer.type === "problem" ? answer.issues[0] : answer.type;
-    };
-    expect(await code(SONG.replace("duration: 1", "duration: 99"))).toMatchObject({ line: 3 });
+    const { load, want } = setup();
+    const { sound } = (await load(SONG)).plan;
+    const code = async (text: string) => (await load(text)).problem;
+    expect(await code(SONG.replace("duration: 1", "duration: 999"))).toMatchObject({ line: 3 });
     expect(await code(SONG.replace("0.5]", '"2 *"]'))).toMatchObject({
       line: 6,
       path: "sounds.soft.partials[1]",
     });
     expect(await code(SONG.replace("0.5]", '"1 / 0"]'))).toMatchObject({ message: expect.any(String) });
-    expect(await load(SONG)).toMatchObject({ answer: { type: "sound" }, sent: [] });
+    // The page can still get the earlier song.
+    expect((await want(sound, 0)).at(-1)!.section.pieces).toHaveLength(3);
+    expect(await load(SONG)).toMatchObject({ problem: undefined, made: [] });
   });
 
   it("never passes on damaged audio", async () => {
     for (const bad of [NaN, Infinity]) {
-      const { load } = setup({ renderPart: () => new Float32Array([0, bad, 0]) });
-      const { answer } = await load(SONG);
-      expect(answer).toMatchObject({
-        type: "problem",
-        issues: [{ message: expect.stringContaining('"a"') }],
-      });
+      const section = { samples: new Float32Array([0, bad, 0]), peak: 0, power: [0] };
+      const { load, all } = setup({ renderSection: () => section });
+      expect((await load(SONG)).problem).toMatchObject({ message: expect.stringContaining('"a"') });
+      expect(all("section")).toEqual([]);
     }
   });
 
@@ -185,10 +277,18 @@ describe("the sound client", () => {
 
   function client() {
     const workers: (WorkerLike & { posted: unknown[]; stopped: boolean })[] = [];
-    const sounds: SongSound[] = [];
+    const plans: number[] = [];
+    const sections: number[] = [];
     const problems: string[] = [];
+    const fine = vi.fn();
     const it = new SoundClient(
-      { sound: (sound) => sounds.push(sound), problem: ([issue]) => problems.push(issue!.message) },
+      {
+        plan: (sound) => plans.push(sound.version),
+        section: (_, version) => sections.push(version),
+        measured: () => {},
+        problem: ([issue]) => problems.push(issue!.message),
+        fine,
+      },
       () => {
         const worker = {
           posted: [] as unknown[],
@@ -203,7 +303,7 @@ describe("the sound client", () => {
       },
     );
     const answer = (data: unknown) => workers.at(-1)!.onmessage!({ data } as MessageEvent<SoundAnswer>);
-    return { it, workers, sounds, problems, answer };
+    return { it, workers, plans, sections, problems, fine, answer };
   }
 
   it("names the part that is stuck, and starts a new worker with the next change", () => {
@@ -219,9 +319,31 @@ describe("the sound client", () => {
     it.load("two");
     expect(workers).toHaveLength(2);
     expect(workers[1]!.posted).toEqual([{ type: "load", version: 2, text: "two", solo: [] }]);
-    answer({ type: "sound", version: 2, sound: {} });
+    answer({ type: "plan", version: 2, sound: { version: 2 } });
+    vi.advanceTimersByTime(60_000);
+    it.want([]);
+    answer({ type: "making", version: 2, part: "bells" });
+    answer({ type: "section", version: 2, section: {} });
     vi.advanceTimersByTime(60_000);
     expect(problems).toHaveLength(1);
+  });
+
+  it("makes the last good song again after one that got stuck, and keeps the problem", () => {
+    const { it, workers, plans, problems, fine, answer } = client();
+    it.load("good", ["a"]);
+    answer({ type: "measured", version: 1, complete: true });
+    expect(fine).toHaveBeenCalledTimes(1);
+    it.load("bad");
+    vi.advanceTimersByTime(10_000);
+    expect(problems).toHaveLength(1);
+    expect(workers[1]!.posted).toEqual([{ type: "load", version: 3, text: "good", solo: ["a"] }]);
+    answer({ type: "plan", version: 3, sound: { version: 3 } });
+    answer({ type: "section", version: 3, section: {} });
+    expect(plans).toEqual([3]);
+    expect(fine).toHaveBeenCalledTimes(1);
+    // If that one stops too, there is nothing left to go back to.
+    workers[1]!.onerror!({} as ErrorEvent);
+    expect(workers).toHaveLength(2);
   });
 
   it("reports a worker that stops working", () => {
@@ -230,6 +352,18 @@ describe("the sound client", () => {
     workers[0]!.onerror!({} as ErrorEvent);
     expect(problems).toEqual(["The sound stopped working."]);
     expect(workers[0]!.stopped).toBe(true);
+  });
+
+  it("keeps a problem while the page gets sections of an earlier version", () => {
+    const { it, fine, problems, sections, answer } = client();
+    it.load("bad");
+    answer({ type: "problem", version: 1, issues: [{ message: "no" }] });
+    answer({ type: "section", version: 1, section: {} });
+    expect([problems, sections]).toEqual([["no"], [1]]);
+    expect(fine).not.toHaveBeenCalled();
+    it.load("better");
+    answer({ type: "section", version: 2, section: {} });
+    expect(fine).toHaveBeenCalledTimes(1);
   });
 
   it("gives each note to who asked for it, and lets nobody wait for a stopped worker", async () => {
@@ -262,16 +396,31 @@ describe("the sound client", () => {
     expect(done).toHaveBeenCalledTimes(2);
   });
 
-  it("ignores old problems but not old sounds, whose parts are sent only once", () => {
-    const { it, sounds, problems, answer } = client();
+  it("ignores old problems and plans, but not old sections, which parts may still use", () => {
+    const { it, plans, sections, problems, answer } = client();
     it.load("one");
     it.load("two");
     answer({ type: "problem", version: 1, issues: [{ message: "old" }] });
-    answer({ type: "sound", version: 1, sound: {} });
-    expect([problems.length, sounds.length]).toEqual([0, 1]);
+    answer({ type: "plan", version: 1, sound: { version: 1 } });
+    answer({ type: "section", version: 1, section: {} });
+    expect([problems, plans, sections]).toEqual([[], [], [1]]);
     answer({ type: "problem", version: 2, issues: [{ message: "new" }] });
     expect(problems).toEqual(["new"]);
   });
+});
+
+it("keeps the sections near the marker, and those of a repeated range", () => {
+  const sound = { duration: 300 } as SongSound;
+  expect(sectionsFor(sound, 0, null)).toEqual([0, 1, 2, 3, 4, 5]);
+  expect(sectionsFor(sound, 50, null)).toEqual([12, 13, 14, 15, 16, 17, 11]);
+  // The fade-in of a pass that starts at a join needs the section before it first.
+  expect(sectionsFor(sound, 48, null).slice(0, 2)).toEqual([12, 11]);
+  expect(sectionsFor(sound, 299, null)).toEqual([74, 73]);
+  // Where the range starts again comes soon after what is heard now.
+  expect(sectionsFor(sound, 26, { from: 10, to: 30 })).toEqual([6, 7, 2, 3, 4, 5]);
+  expect(sectionsFor(sound, 50, { from: 4, to: 100 })).toEqual([12, 13, 14, 15, 16, 17, 1, 0, 2, 11]);
+  expect(sectionsFor(sound, 125, { from: 0, to: 8 })).toEqual([31, 32, 33, 34, 35, 36, 30]);
+  expect(sectionsFor({ duration: 1 } as SongSound, 0, { from: 0, to: 1 })).toEqual([0]);
 });
 
 it("converts between beats and seconds, also when the tempo changes", () => {

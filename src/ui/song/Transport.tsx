@@ -16,22 +16,21 @@ function precise(seconds: number): string {
 
 /** A player that follows the song's text, and what keeps its newest version from being heard. */
 export function useSongPlayer(text: string, parts: readonly Part[], solo: readonly string[]) {
-  const [player] = useState(() => new Player());
   const [problem, setProblem] = useState<SongIssue | null>(null);
-  const [client] = useState(
-    () =>
-      new SoundClient({
-        sound(next) {
-          setProblem(null);
-          player.load(next);
-        },
-        problem([issue]) {
-          setProblem(issue ?? null);
-          // Without an earlier sound there is nothing to wait for.
-          if (player.state === "waiting") player.stop();
-        },
-      }),
-  );
+  const [{ player, client }] = useState(() => {
+    const player: Player = new Player(undefined, (sections) => client.want(sections));
+    const client: SoundClient = new SoundClient({
+      plan: (sound, level) => player.load(sound, level),
+      section: (section, version, level) => player.add(section, version, level),
+      measured: (...found) => player.measure(...found),
+      problem([issue], version) {
+        setProblem(issue ?? null);
+        player.giveUp(version);
+      },
+      fine: () => setProblem(null),
+    });
+    return { player, client };
+  });
   useEffect(
     () => () => {
       client.close();
@@ -145,7 +144,7 @@ export function Transport({
             ))}
           </select>
         </label>
-        {sound || problem ? null : (
+        {(sound && state !== "waiting") || problem ? null : (
           <span className="muted" role="status">
             Preparing the sound…
           </span>

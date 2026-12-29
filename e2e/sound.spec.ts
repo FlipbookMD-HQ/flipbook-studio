@@ -85,7 +85,7 @@ async function turnedDown(text: string) {
   const { score } = parseScore(text);
   const parts = score!.parts.map((part) => ({
     ...{ gain: part.mute ? 0 : part.gain, pan: part.pan },
-    samples: engine.renderPart(score!, part.id),
+    samples: engine.renderSection(score!, part.id, 0, 300 * RATE).samples,
   }));
   return { gain: Math.min(1, LOUDEST / loudest(parts)) };
 }
@@ -213,6 +213,36 @@ test("starts at any place", async ({ page }) => {
   expectSame(played, sides, { from: 4.321, seconds: 2.9 });
 });
 
+// US-82: a section is 4 seconds long, so 8 seconds is the end of the second one.
+test("joins two sections without a gap or a click", async ({ page }) => {
+  const steady = tone("A4").replace("duration: 6", "duration: 20\ntempo: [{ beat: 0, bpm: 40 }]");
+  const [side] = await record(page, { text: steady, seconds: 4, from: 6 });
+  const join = LEAD + 2;
+  const inside = smoothness(side, 0.5, 1.5);
+  const across = smoothness(side, join - 0.5, join + 0.5);
+  expect(across.quietest).toBeGreaterThan(inside.quietest * 0.99);
+  expect(across.step).toBeLessThan(inside.step * 1.01);
+
+  const text = await example("band");
+  const { sides } = await exported(text);
+  // Just before a join, exactly at it, and so close behind it that the fade-in starts before it.
+  for (const from of [7.9, 8, 8.002]) {
+    const played = await record(page, { text, seconds: 2, from });
+    expectSame(played, sides, { from, seconds: 1.9 });
+  }
+});
+
+test("repeats a range over a join of two sections", async ({ page }) => {
+  // At 105 beats a minute, the join is right after beat 14.
+  const text = (await example("band")).replace("bpm: 105", "bpm: 240");
+  const { sides } = await exported(text);
+  const played = await record(page, { text, seconds: 2, repeat: { from: 31, to: 34 } });
+  for (const pass of [0, 1]) {
+    const at = LEAD + pass * 0.75;
+    expectSame(played, sides, { at, from: 7.75, seconds: 0.75 - 0.007, below: -100 });
+  }
+});
+
 // A recording gets no more repeats than the player plans ahead: two seconds.
 test("repeats without a gap or a click", async ({ page }) => {
   // The tone fits the range exactly, so a perfect repeat cannot be heard at all.
@@ -282,6 +312,27 @@ test.describe("while it plays", () => {
     const { step } = smoothness(ends, 0.2, 0.45);
     expect(smoothness(ends, 0.45, 0.9).step).toBeLessThan(step * 4);
     expect(Math.max(...ends.subarray(0.6 * RATE))).toBeLessThan(1e-6);
+  });
+
+  test("waits for a late section with all its parts, and goes on from the same place", async ({ page }) => {
+    const text = await example("band");
+    const played = await record(page, { text, seconds: 3, from: 7.6, late: 2, then: { at: 1 } });
+    const { sides } = await exported(text);
+    expectSame(played, sides, { from: 7.6, seconds: 0.399 });
+    // Silent, not half of the parts.
+    for (const side of played) {
+      expect(side.subarray(Math.round(0.44 * RATE), RATE).every((value) => value === 0)).toBe(true);
+    }
+    expectSame(played, sides, { at: 1 + LEAD, from: 8, seconds: 1.9, below: -100 });
+  });
+
+  test("a change after a join takes over at the same place", async ({ page }) => {
+    const text = await example("band");
+    const change = text.replace(/seed: \d+/, "seed: 4242");
+    const played = await record(page, { text, seconds: 3, from: 7, then: { at: 1.5, text: change } });
+    const [before, after] = [await exported(text), await exported(change)];
+    expectSame(played, before.sides, { from: 7, seconds: 1.4 });
+    expectSame(played, after.sides, { at: 1.55, from: 8.55 - LEAD, seconds: 1.4, below: -100 });
   });
 
   test("changes, jumps and stops do not click", async ({ page }) => {

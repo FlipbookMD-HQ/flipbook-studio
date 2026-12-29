@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Part } from "@flipbook-md/score/browser";
-import type { ApiError, SongExport } from "../../shared/api";
-import { ApiRequestError, exportSong } from "../api";
+import type { ApiError, JobEvent, SongExport } from "../../shared/api";
+import { ApiRequestError, cancelJob, exportSong, followJob, getSongExport } from "../api";
 import { ErrorNotice } from "../screens/Shell";
 import { tooLoudBy } from "./mix";
 import type { Player } from "./player";
@@ -14,7 +14,9 @@ const WHAT: Record<string, string> = {
 };
 
 type Step =
-  | { at: "ready" | "saving" | "making" | "cancelled" }
+  | { at: "ready" | "saving" | "cancelled" }
+  /** Without a job, it is only starting. Parts of the song are counted. */
+  | { at: "making"; job: string | null; done: number; total: number }
   | { at: "done"; result: SongExport }
   | { at: "failed"; error: ApiError };
 
@@ -41,15 +43,15 @@ export function ExportDialog({
   const stop = useRef<AbortController | null>(null);
   const [step, setStep] = useState<Step>({ at: "ready" });
   const { saved, away } = useSyncExternalStore(saver.subscribe, saver.getState);
-  const sound = useSyncExternalStore(player.subscribe, () => player.sound);
+  const { peak } = useSyncExternalStore(player.subscribe, () => player.level);
   useEffect(() => {
     if (!dialog.current!.open) dialog.current!.showModal();
+    // Only this page stops following. The export itself goes on.
     return () => stop.current?.abort();
   }, []);
 
-  async function start() {
-    const { signal } = (stop.current = new AbortController());
-    try {
+  const start = () =>
+    run(async (signal) => {
       if (saver.getState().saved.text !== text) {
         setStep({ at: "saving" });
         const { conflict, error } = await saver.saveNow(text, signal);
@@ -59,10 +61,36 @@ export function ExportDialog({
           return setStep({ at: "failed", error });
         }
       }
-      setStep({ at: "making" });
-      setStep({ at: "done", result: await exportSong(id, saver.getState().saved.hash, signal) });
+      signal.throwIfAborted();
+      setStep({ at: "making", job: null, done: 0, total: 0 });
+      return (await exportSong(id, saver.getState().saved.hash)).jobId;
+    });
+
+  /** Starts an export, or joins one, and shows how it goes until it ends. */
+  async function run(begin: (signal: AbortSignal) => Promise<string | void>) {
+    const { signal } = (stop.current = new AbortController());
+    try {
+      const job = await begin(signal);
+      if (!job) return;
+      // Cancelled while it was starting.
+      if (signal.aborted) return void (await cancelJob(job));
+      let last: JobEvent | undefined;
+      await followJob(
+        job,
+        (event) => {
+          last = event;
+          if (event.type === "progress") {
+            setStep({ at: "making", job, done: event.done, total: event.total });
+          } else if (event.type === "done") {
+            setStep({ at: "done", result: { files: event.files, warnings: event.warnings ?? [] } });
+          } else if (event.type === "failed") setStep({ at: "failed", error: event.error });
+          else setStep({ at: "cancelled" });
+        },
+        signal,
+      );
+      if (!last || last.type === "progress") throw new TypeError("The connection ended.");
     } catch (failure) {
-      if (signal.aborted) return setStep({ at: "cancelled" });
+      if (signal.aborted) return;
       const error: ApiError =
         failure instanceof ApiRequestError
           ? failure.error
@@ -76,12 +104,37 @@ export function ExportDialog({
     }
   }
 
+  useEffect(() => {
+    // An export that was started before this window opened, for example in a page that was closed.
+    getSongExport(id)
+      .then(({ job }) => job?.state === "running" && !stop.current && void run(() => Promise.resolve(job.id)))
+      .catch(() => {});
+    // Once: later exports are started here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
   const busy = step.at === "saving" || step.at === "making";
   const dirty = saved.text !== text;
   const muted = parts.filter((part) => part.mute);
   const alone = parts.filter((part) => solo.includes(part.id));
-  const over = tooLoudBy(sound?.peak ?? 0);
-  const close = () => (busy ? stop.current!.abort() : onClose());
+  const over = tooLoudBy(peak);
+  const cancel = () => {
+    if (step.at === "making" && step.job) {
+      // The export itself tells when it has stopped.
+      return void cancelJob(step.job).catch((failure: Error) =>
+        setStep({
+          at: "failed",
+          error:
+            failure instanceof ApiRequestError
+              ? failure.error
+              : { code: "INTERNAL", message: "Studio is not answering, so the export may still go on." },
+        }),
+      );
+    }
+    stop.current!.abort();
+    setStep({ at: "cancelled" });
+  };
+  const close = () => (busy ? cancel() : onClose());
   return (
     <dialog
       ref={dialog}
@@ -115,7 +168,9 @@ export function ExportDialog({
         {step.at === "saving" ? (
           <p>{away ? "Studio is not answering. Trying to save again…" : "Saving the song…"}</p>
         ) : null}
-        {step.at === "making" ? <p>Making the music…</p> : null}
+        {step.at === "making" ? (
+          <p>{step.total && step.done === step.total ? "Writing the files…" : "Making the music…"}</p>
+        ) : null}
         {step.at === "cancelled" ? (
           <p>
             The export was cancelled. If there were files from an earlier export, they are still complete.
@@ -123,13 +178,25 @@ export function ExportDialog({
         ) : null}
         {step.at === "done" ? <p>The song is exported. These files are in your workspace:</p> : null}
       </div>
-      {busy ? <progress aria-label="Export" /> : null}
+      {step.at === "making" && step.done ? (
+        <progress aria-label="Export" value={step.done} max={step.total} />
+      ) : busy ? (
+        <progress aria-label="Export" />
+      ) : null}
+      {step.at === "making" && step.job ? (
+        <p className="muted">You can close this window. The export goes on without it.</p>
+      ) : null}
       {step.at === "failed" ? <ErrorNotice error={step.error} /> : null}
       {step.at === "done" ? <Finished result={step.result} /> : null}
       <div className="actions">
         <button type="button" onClick={close}>
           {busy ? "Cancel the export" : step.at === "ready" ? "Cancel" : "Close"}
         </button>
+        {step.at === "making" && step.job ? (
+          <button type="button" onClick={onClose}>
+            Close this window
+          </button>
+        ) : null}
         {busy ? null : (
           <button type="button" className="primary" onClick={() => void start()}>
             {step.at === "done" ? "Export again" : dirty ? "Save and export" : "Export"}

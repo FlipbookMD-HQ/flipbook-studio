@@ -69,15 +69,15 @@ test("a moved control is seen and heard, on the next try and in the playing song
   const heard = await tryNote(page);
   await page.getByRole("button", { name: "Play" }).click();
   await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
-  // One sound for each of the six parts.
-  await expect.poll(() => page.evaluate(() => window.started.length)).toBe(7);
-  const parts = await page.evaluate(() => window.started.slice(1));
+  // Four sections of 4 seconds for each of the six parts.
+  await expect.poll(() => page.evaluate(() => window.started.length)).toBe(25);
+  const parts = await page.evaluate(() => window.started.slice(1, 7));
 
   await editor(page).getByRole("slider", { name: "Decay slider" }).press("End");
   await expect(field(page, "Decay")).toHaveValue("4");
   await expect.poll(() => drawing(page)).not.toBe(seen);
-  await expect.poll(() => page.evaluate(() => window.started.length)).toBe(13);
-  const after = await page.evaluate(() => window.started.slice(7));
+  await expect.poll(() => page.evaluate(() => window.started.length)).toBe(49);
+  const after = await page.evaluate(() => window.started.slice(25, 31));
   // The kick is the first part. The others stay the same.
   expect(after[0]!.sum).toBeGreaterThan(parts[0]!.sum);
   expect(after.slice(1)).toEqual(parts.slice(1));

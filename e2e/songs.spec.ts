@@ -53,9 +53,9 @@ test("keeps comments and spacing, and saves a number still being typed with the 
 test("explains a value it cannot use and keeps the last good one", async ({ page }) => {
   await page.goto(STUDIO);
   await page.getByRole("link", { name: "Morning song" }).click();
-  await page.getByLabel("Length seconds").fill("90");
+  await page.getByLabel("Length seconds").fill("301");
   await page.getByLabel("Length seconds").press("Enter");
-  await expect(page.getByRole("alert")).toContainText("at most 60");
+  await expect(page.getByRole("alert")).toContainText("at most 300");
   await expect(page.getByTestId("save-state")).toHaveText("Saved");
   await page.getByLabel("Length seconds").press("Escape");
   await expect(page.getByLabel("Length seconds")).toHaveValue("8");
@@ -94,9 +94,9 @@ test("shows the line of a mistake, and opens the song once it is fixed", async (
   await page.getByTestId("song-card").filter({ hasText: "broken" }).getByRole("link").click();
   const broken = page.getByTestId("song-broken");
   await expect(broken).toContainText("line 3");
-  await expect(broken).toContainText("duration: 90");
+  await expect(broken).toContainText("duration: 900");
   expect(await readFile(file, "utf8")).toBe(before);
-  await writeFile(file, before.replace("duration: 90", "duration: 9"));
+  await writeFile(file, before.replace("duration: 900", "duration: 9"));
   await expect(page.getByLabel("Length seconds")).toHaveValue("9");
 });
 

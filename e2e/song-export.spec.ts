@@ -82,7 +82,7 @@ test("cancels, and keeps the files of the last export", async ({ page }) => {
   const [head] = (await readFile(file, "utf8")).split("parts:\n");
   const part = (_: unknown, i: number) =>
     `  - { id: p${i}, rhythm: { rule: euclidean, pulses: 11, steps: 16 }, melody: { rule: markov } }\n`;
-  const long = `${head!.replace("duration: 8", "duration: 60")}parts:\n${Array.from({ length: 32 }, part).join("")}`;
+  const long = `${head!.replace("duration: 8", "duration: 200")}parts:\n${Array.from({ length: 32 }, part).join("")}`;
   await open(page, "Morning song");
   await button(page, "Export").click();
   await press(page, "Export");
@@ -93,6 +93,12 @@ test("cancels, and keeps the files of the last export", async ({ page }) => {
   await open(page, "Morning song");
   await button(page, "Export").click();
   await press(page, "Export");
+  await expect(state(page)).toHaveText("Making the music…");
+  await expect(dialog(page).getByRole("progressbar")).toHaveAttribute("max", "32");
+  // The export goes on without its window, and without its page.
+  await press(page, "Close this window");
+  await open(page, "Morning song");
+  await button(page, "Export").click();
   await expect(state(page)).toHaveText("Making the music…");
   // The rest of Studio still answers.
   expect((await fetch(studio.url)).ok).toBe(true);
