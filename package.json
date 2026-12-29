@@ -33,7 +33,7 @@
   },
   "dependencies": {
     "@flipbook-md/core": "~0.24.0",
-    "@flipbook-md/score": "~0.3.0",
+    "@flipbook-md/score": "~0.4.0",
     "@hono/node-server": "^2.1.13",
     "hono": "^5.0.5",
     "mammoth": "^1.13.1",
