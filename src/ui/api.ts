@@ -7,6 +7,7 @@ import {
   type CreateSongRequest,
   SaveSongResponseSchema,
   SongDetailSchema,
+  AddVideoFileResponseSchema,
   SaveVideoResponseSchema,
   VideoDetailSchema,
   type VideoTexts,
@@ -286,6 +287,12 @@ export const putVideoDraft = (id: string, texts: VideoTexts) => {
     body,
     keepalive: body.length < 30_000, // See putSongDraft.
   });
+};
+/** US-90: stores a picture or character in the project, so that a scene can use it. */
+export const addVideoFile = (id: string, file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return songFetch(`${videoUrl(id)}/files`, AddVideoFileResponseSchema, { method: "POST", body: form });
 };
 export const deleteVideoDraft = (id: string) =>
   songFetch(`${videoUrl(id)}/draft`, z.undefined(), { method: "DELETE" });

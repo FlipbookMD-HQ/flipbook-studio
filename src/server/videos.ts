@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { hashBytes } from "@flipbook-md/core";
 // Not from its entry for browsers, which has all of Three.js inside.
@@ -13,6 +14,7 @@ import {
 } from "@flipbook-md/motion";
 import type { Score } from "@flipbook-md/score/browser";
 import {
+  type AddVideoFileResponse,
   type CreateVideoRequest,
   type SaveVideoResponse,
   SONG_MAX_BYTES,
@@ -23,7 +25,7 @@ import {
   type VideoText,
   type VideoTexts,
 } from "../shared/api.js";
-import { knownOf, trackFile } from "../shared/video.js";
+import { kindOfFile, knownOf, tooLargeFile, trackFile, VIDEO_FILES } from "../shared/video.js";
 import type { DraftKey } from "./drafts.js";
 import { StudioError } from "./errors.js";
 import { encodeDeckId, resolveInside } from "./paths.js";
@@ -120,6 +122,12 @@ async function readText({ absolute, file }: TextFile, which: Which) {
 /** Characters can be large, so each version of a file is looked at once. */
 const inspected = new Map<string, { version: string; info: FileInfo }>();
 const MOST_INSPECTED = 500;
+/**
+ * US-90: the files that this Studio has looked at for a scene that is open, saved or only kept as a
+ * recovery copy. A page may show them, also while the scene on disk does not name them.
+ */
+const seen = new Set<string>();
+const seenKey = (root: string, type: string, src: string) => JSON.stringify([root, type, src]);
 
 async function versionOf(root: string, src: string): Promise<string> {
   try {
@@ -136,7 +144,8 @@ async function filesFor(root: string, text: string, hasSong: boolean): Promise<V
   return Promise.all(
     uses.map(async (use) => {
       const version = await versionOf(root, use.src);
-      const key = JSON.stringify([root, use.type, use.src]);
+      const key = seenKey(root, use.type, use.src);
+      if (use.type !== "timing") seen.add(key);
       const known = inspected.get(key);
       if (known && version && known.version === version) return { ...known.info, version };
       const info = await inspectFile(root, use);
@@ -151,7 +160,7 @@ async function filesFor(root: string, text: string, hasSong: boolean): Promise<V
 }
 
 /** Reads both files. A song with a mistake does not keep the scene from being checked. */
-async function readVideo(video: OpenVideo) {
+async function readVideo(video: OpenVideo, draft?: string) {
   const [scene, song] = await Promise.all([
     readText(video.scene, "scene"),
     video.song && readText(video.song, "song"),
@@ -161,6 +170,9 @@ async function readVideo(video: OpenVideo) {
   const known = knownOf(scene.file, files, parsed && parsed.score);
   // A picture that cannot be used is not a mistake in the scene: the scene opens without it.
   const checked = parseScene(scene.text, known, { skipBroken: true });
+  // Work that is not saved yet can use other files.
+  const more = draft === undefined ? [] : await filesFor(video.root, draft, song !== null);
+  const isNew = ({ src, type }: VideoFile) => !files.some((file) => file.src === src && file.type === type);
   const detail: Omit<VideoDetail, "draft"> = {
     video: {
       ...{ id: video.id, path: video.relative, title: video.title },
@@ -168,14 +180,14 @@ async function readVideo(video: OpenVideo) {
     },
     scene: { ...scene, issues: checked.issues } satisfies VideoText,
     song: song && { ...song, issues: parsed!.issues },
-    files,
+    files: [...files, ...more.filter(isNew)],
   };
   return { detail, duration: checked.scene?.duration ?? parsed?.score?.duration ?? 0 };
 }
 
 /** GET /api/videos/:id. Mistakes are returned with their line, and nothing is changed. */
-export const videoDetail = async (root: string, id: string) =>
-  (await readVideo(await openVideo(await findVideo(root, id)))).detail;
+export const videoDetail = async (root: string, id: string, draft?: string) =>
+  (await readVideo(await openVideo(await findVideo(root, id)), draft)).detail;
 
 export async function listVideos(root: string): Promise<VideoSummary[]> {
   return Promise.all(
@@ -328,14 +340,114 @@ const TYPES: Record<string, string> = {
   ".wav": "audio/wav",
 };
 
+/** A name that is safe in every system and in a scene. It keeps its ending. */
+function safeName(name: string): string {
+  const { name: stem, ext } = path.posix.parse(name.replaceAll("\\", "/"));
+  const clean = stem
+    .normalize("NFKD")
+    .replace(/[^\w.-]+/g, "-")
+    .replace(/^[-_.]+|[-_.]+$/g, "");
+  return (clean.slice(0, 80) || "file") + ext.toLowerCase();
+}
+
+/** Checks a new file like the command line does, before it reaches the project. */
+async function checkFile(name: string, type: "image" | "character", data: Buffer): Promise<void> {
+  const place = await fs.mkdtemp(path.join(os.tmpdir(), "flipbook-file-"));
+  try {
+    await fs.writeFile(path.join(place, name), data);
+    const { problem } = await inspectFile(place, { src: name, type });
+    if (!problem) return;
+    const isOther = problem.message.startsWith("The content of");
+    throw new StudioError(
+      isOther ? 415 : 422,
+      isOther ? "ASSET_UNSUPPORTED" : "ASSET_DAMAGED",
+      `${problem.message} ${problem.hint}`,
+      { path: name },
+    );
+  } finally {
+    await fs.rm(place, { recursive: true, force: true });
+  }
+}
+
 /**
- * GET /api/videos/:id/files/*. Only a file that the scene uses, and only a whole one. Without a song,
- * the scene also uses its timing file and the track beside it.
+ * US-90, POST /api/videos/:id/files. Stores a picture or a character in `assets`. The same file is
+ * stored once, and no other file is ever replaced.
+ */
+export async function addVideoFile(root: string, id: string, file: File): Promise<AddVideoFileResponse> {
+  const entry = await findVideo(root, id);
+  const type = kindOfFile(file.name);
+  if (!type) {
+    const all = Object.values(VIDEO_FILES).flatMap(({ endings }) => endings);
+    throw new StudioError(
+      415,
+      "ASSET_UNSUPPORTED",
+      `${path.basename(file.name)} cannot be used in a scene. Use one of these: ${all.join(", ")}.`,
+    );
+  }
+  const large = tooLargeFile(type, file.size);
+  if (large) throw new StudioError(413, "ASSET_TOO_LARGE", large);
+  const name = safeName(file.name);
+  const data = Buffer.from(await file.arrayBuffer());
+  await checkFile(name, type, data);
+  return inTurn(entry.absolute, async () => {
+    const { root: project } = await openVideo(entry);
+    const folder = await resolveInside(project, "assets");
+    let stored: string;
+    try {
+      await fs.mkdir(folder, { recursive: true });
+      stored = await store(folder, name, data);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code && WRITE_ERRORS.has(code))
+        throw new StudioError(500, "WRITE_FAILED", `Could not write ${name}: ${code}.`, { path: name });
+      throw error;
+    }
+    const src = `assets/${stored}`;
+    const version = await versionOf(project, src);
+    seen.add(seenKey(project, type, src));
+    return { src, file: { ...(await inspectFile(project, { src, type })), version } };
+  });
+}
+
+/** Writes a file under a free name, or finds the same one. Returns its name. */
+async function store(folder: string, name: string, data: Buffer): Promise<string> {
+  const { name: stem, ext } = path.parse(name);
+  const others = await fs.readdir(folder);
+  for (let i = 1; ; i++) {
+    const wanted = i === 1 ? name : `${stem}-${i}${ext}`;
+    // Some systems see "Robot.glb" and "robot.glb" as one file.
+    const other = others.find((entry) => entry.toLowerCase() === wanted.toLowerCase());
+    if (other) {
+      const target = path.join(folder, other);
+      const info = await fs.lstat(target);
+      if (info.isFile() && info.size === data.length && data.equals(await fs.readFile(target))) return other;
+      continue;
+    }
+    const target = path.join(folder, wanted);
+    try {
+      await fs.writeFile(target, data, { flag: "wx" });
+      return wanted;
+    } catch (error) {
+      // Another program was faster.
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+      await fs.rm(target, { force: true });
+      throw error;
+    }
+  }
+}
+
+/**
+ * GET /api/videos/:id/files/*. Only a file that the scene uses, or used while it was open here, and
+ * only a whole one. Without a song, the scene also uses its timing file and the track beside it.
  */
 export async function videoFile(root: string, id: string, src: string) {
   const video = await openVideo(await findVideo(root, id));
   const { text } = await readText(video.scene, "scene");
-  const files = (await filesFor(video.root, text, video.song !== null)).filter(({ problem }) => !problem);
+  const all = await filesFor(video.root, text, video.song !== null);
+  const kind = kindOfFile(src);
+  if (kind && !all.some((file) => file.src === src) && seen.has(seenKey(video.root, kind, src)))
+    all.push({ ...(await inspectFile(video.root, { src, type: kind })), version: "" });
+  const files = all.filter(({ problem }) => !problem);
   const isUsed = async ({ src: own, type }: VideoFile) =>
     own === src || (type === "timing" && src === (await trackOf(video.root, own)));
   const file = (await Promise.all(files.map(isUsed))).some(Boolean);
