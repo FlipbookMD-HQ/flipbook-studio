@@ -156,6 +156,9 @@ test("names a damaged picture inside a character and a missing file, and shows t
 
 test("plays the picture and the sound by one clock, also through changes", async ({ page }) => {
   await writeFile(file(SCENE), plain());
+  // Long enough for a computer without a graphics card, which needs seconds for some of these steps.
+  const song = await readFile(file(SONG), "utf8");
+  await writeFile(file(SONG), song.replace("duration: 8", "duration: 60"));
   await openReady(page);
   await page.getByRole("heading", { level: 1 }).click();
   await page.keyboard.press("Space");
@@ -205,7 +208,9 @@ test("follows the open song without an export", async ({ page }) => {
   await page.getByRole("button", { name: "Song", exact: true }).click();
   await page.getByLabel("Tempo").fill("100");
   await page.getByLabel("Tempo").press("Enter");
-  await expect.poll(() => at(1.2)).toBe("note");
+  // The marker stays on its beat, so it moves when the new tempo takes over: 1.3 · 120 / 100.
+  await expect.poll(() => position(page)).toBeCloseTo(1.56, 2);
+  expect(await at(1.2)).toBe("note");
   expect(await at(1.5)).toBe("rest");
   expect(await readFile(file(SONG), "utf8")).toContain("bpm: 120");
 });
