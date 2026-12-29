@@ -130,3 +130,58 @@ it("goes back to the version that worked, and keeps its place", () => {
   other.player.giveUp(1);
   expect(other.player.sound).toBeNull();
 });
+
+// US-89: a scene can be longer or shorter than its song.
+it("goes on in silence after the song, and stops where the scene ends", async () => {
+  vi.useFakeTimers();
+  const { context, player, asked, send } = setup();
+  const short = { ...song(1, "a"), duration: 10, endBeat: 20 };
+  player.load(short, LEVEL);
+  player.setLength(14);
+  expect(player.end).toBe(14);
+  send(1, asked[0]!);
+  player.seek(9);
+  await player.play();
+  expect(player.state).toBe("playing");
+  context.currentTime = 3;
+  expect(player.position).toBeCloseTo(12, 1);
+  // A jump inside the silence needs no sound.
+  player.seek(11);
+  expect(player.state).toBe("playing");
+  // The marker stays where it is when the song changes, because there are no beats here.
+  player.load({ ...song(2, "a"), duration: 10, endBeat: 10, beatTimes: [0, 1] }, LEVEL);
+  expect(player.position).toBeCloseTo(11, 1);
+  player.stop();
+  player.seek(99);
+  expect(player.position).toBe(14);
+  player.setLength(6);
+  expect(player.position).toBe(6);
+  player.setLength(null);
+  expect(player.end).toBe(10);
+  vi.useRealTimers();
+});
+
+it("plays a scene without any song", async () => {
+  const { context, player, asked } = setup();
+  player.load({ ...song(0), duration: 5, endBeat: 5, beatTimes: [0, 1, 2, 3, 4] }, LEVEL);
+  expect(player.isReady).toBe(true);
+  await player.play();
+  context.currentTime = 2;
+  expect(player.position).toBeCloseTo(2, 1);
+  expect(asked).toEqual([]);
+});
+
+it("keeps what was measured before a new version takes over", async () => {
+  const { player, asked, send } = setup();
+  player.load(song(1, "a"), LEVEL);
+  await player.play();
+  send(1, asked[0]!);
+  player.load(song(2, "b"), LEVEL);
+  const energy = { mix: new Float64Array([1]), parts: {} };
+  player.measure(2, LEVEL, energy, true);
+  expect(player.sound!.version).toBe(1);
+  expect(player.energy).toBeNull();
+  send(2, asked.at(-1)!);
+  expect(player.sound!.version).toBe(2);
+  expect(player.energy).toBe(energy);
+});

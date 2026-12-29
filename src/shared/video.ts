@@ -29,3 +29,13 @@ export const knownOf = (
       ? (files.find(({ type }) => type === "timing")?.track ?? null)
       : score && trackOf(score),
 });
+
+/** Where the sound of a timing file is in the project. The timing file names it from its own folder. */
+export function trackFile(timing: string, audio: string): string {
+  const parts: string[] = [];
+  for (const part of [...timing.split("/").slice(0, -1), ...audio.split("/")]) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  return parts.join("/");
+}

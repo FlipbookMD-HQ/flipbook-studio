@@ -1,8 +1,16 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { hashBytes } from "@flipbook-md/core";
-import { createProject, type FileInfo, inspectFile, locate, MotionError } from "@flipbook-md/motion";
-import { filesOf, parseScene } from "@flipbook-md/motion/browser";
+// Not from its entry for browsers, which has all of Three.js inside.
+import {
+  createProject,
+  type FileInfo,
+  filesOf,
+  inspectFile,
+  locate,
+  MotionError,
+  parseScene,
+} from "@flipbook-md/motion";
 import type { Score } from "@flipbook-md/score/browser";
 import {
   type CreateVideoRequest,
@@ -15,7 +23,7 @@ import {
   type VideoText,
   type VideoTexts,
 } from "../shared/api.js";
-import { knownOf } from "../shared/video.js";
+import { knownOf, trackFile } from "../shared/video.js";
 import type { DraftKey } from "./drafts.js";
 import { StudioError } from "./errors.js";
 import { encodeDeckId, resolveInside } from "./paths.js";
@@ -316,15 +324,30 @@ const TYPES: Record<string, string> = {
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
   ".glb": "model/gltf-binary",
+  ".json": "application/json",
+  ".wav": "audio/wav",
 };
 
-/** GET /api/videos/:id/files/*. Only a picture or character that the scene uses, and only a whole one. */
+/**
+ * GET /api/videos/:id/files/*. Only a file that the scene uses, and only a whole one. Without a song,
+ * the scene also uses its timing file and the track beside it.
+ */
 export async function videoFile(root: string, id: string, src: string) {
   const video = await openVideo(await findVideo(root, id));
   const { text } = await readText(video.scene, "scene");
-  const file = (await filesFor(video.root, text, true)).find((entry) => entry.src === src);
+  const files = (await filesFor(video.root, text, video.song !== null)).filter(({ problem }) => !problem);
+  const isUsed = async ({ src: own, type }: VideoFile) =>
+    own === src || (type === "timing" && src === (await trackOf(video.root, own)));
+  const file = (await Promise.all(files.map(isUsed))).some(Boolean);
   const type = TYPES[path.extname(src).toLowerCase()];
-  if (!file || file.problem || !type)
-    throw new StudioError(404, "ASSET_NOT_FOUND", "This video uses no such file.");
-  return { absolute: await resolveInside(video.root, src), type, version: file.version };
+  if (!file || !type) throw new StudioError(404, "ASSET_NOT_FOUND", "This video uses no such file.");
+  return { absolute: await resolveInside(video.root, src), type };
+}
+
+/** The sound file of a timing file that Motion has checked. */
+async function trackOf(root: string, timing: string): Promise<string> {
+  const { audio } = JSON.parse(await fs.readFile(await resolveInside(root, timing), "utf8")) as {
+    audio: { file: string };
+  };
+  return trackFile(timing, audio.file);
 }

@@ -9,9 +9,12 @@ import { asApiError, EditingActions, explain, type Settle, useEditing } from "..
 import { IssueList, Mistakes } from "../song/Mistakes";
 import { Saver, type SaveServer } from "../song/saving";
 import { SongTools } from "../song/SongTools";
+import { Transport } from "../song/Transport";
 import { Unsaved } from "../song/Unsaved";
 import { ProjectDocument, type ProjectTexts, sameTexts, type Which } from "../video/document";
+import { useVideoSound } from "../video/playing";
 import { ScenePanel } from "../video/ScenePanel";
+import { ScenePreview } from "../video/ScenePreview";
 import {
   changedFiles,
   changesOf,
@@ -40,13 +43,12 @@ const hasProblem = ({ video, scene, song, files }: VideoDetail) =>
 
 /** US-87: a scene and its song, opened together (tech-spec D101). */
 function OpenVideo({ id }: { id: string }) {
-  /** What to do with work that was not saved last time. */
-  const [choice, setChoice] = useState<"mine" | "file" | null>(null);
   const detail = useQuery({
     queryKey: ["video", id],
     queryFn: () => getVideo(id),
     staleTime: Infinity,
-    refetchOnWindowFocus: false,
+    // US-89: a picture or character may have been changed in another program.
+    refetchOnWindowFocus: "always",
     retry: false,
     refetchInterval: ({ state }) =>
       (state.data && hasProblem(state.data)) || isInvalid(state.error) ? RECHECK_MS : false,
@@ -69,15 +71,22 @@ function OpenVideo({ id }: { id: string }) {
       </Shell>
     );
   }
-  const { video, draft } = detail.data;
+  return <OpenedVideo detail={detail.data} />;
+}
+
+function OpenedVideo({ detail }: { detail: VideoDetail }) {
+  /** What to do with work that was not saved last time. */
+  const [choice, setChoice] = useState<"mine" | "file" | null>(null);
+  // While the video is open, its own recovery copy arrives here too. That one is not from last time.
+  const [draft] = useState(detail.draft);
   if (draft && choice === null) {
     return (
-      <Shell crumb={video.title}>
-        <UnsavedVideo detail={detail.data} draft={draft} onChoose={setChoice} />
+      <Shell crumb={detail.video.title}>
+        <UnsavedVideo {...{ detail, draft }} onChoose={setChoice} />
       </Shell>
     );
   }
-  return <VideoEditor detail={detail.data} restored={choice === "mine" ? draft : null} />;
+  return <VideoEditor detail={detail} restored={choice === "mine" ? draft : null} />;
 }
 
 function UnsavedVideo({
@@ -228,6 +237,13 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
 
   const other = detail.scene.file !== names.scene || (detail.song?.file ?? null) !== names.song;
   const wrong = { scene: scene.issues.length > 0, song: songIssues.length > 0 };
+  // A mistake leaves the last good picture on the screen.
+  const [good, setGood] = useState(scene.scene);
+  if (scene.scene && scene.scene !== good) setGood(scene.scene);
+  const sound = useVideoSound({
+    ...{ id: video.id, song: texts.song, score, files: detail.files, scene: good },
+    whole: shown === "song",
+  });
   const seconds = scene.scene?.duration ?? score?.duration;
   return (
     <Shell
@@ -272,6 +288,20 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
           {video.otherScenes === 1 ? "other scene is" : "other scenes are"} not shown.
         </p>
       ) : null}
+      {good ? (
+        <ScenePreview
+          {...{ id: video.id, scene: good, files: detail.files }}
+          timing={sound.timing}
+          player={sound.player}
+          isOld={!scene.scene}
+        />
+      ) : null}
+      {good || score ? (
+        <Transport
+          {...{ player: sound.player, problem: sound.problem }}
+          {...{ beatsPerBar: sound.beatsPerBar, unit: sound.unit }}
+        />
+      ) : null}
       {texts.song === null ? null : (
         <div className="mode-tabs" role="group" aria-label="What to work on">
           {(["scene", "song"] as const).map((which) => (
@@ -304,7 +334,7 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
         )
       ) : score ? (
         <SongTools
-          {...{ id: video.id, doc: doc.song, text: texts.song!, score, tried, readOnly, settleRef }}
+          {...{ id: video.id, doc: doc.song, text: texts.song!, score, tried, readOnly, settleRef, sound }}
           exporting={
             exporting
               ? { ...saver.exportSource(texts, (hash) => hash.song!), hash: saved.hash.song!, dirty, away }

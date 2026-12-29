@@ -181,6 +181,11 @@ interface Mix {
   peaks: Map<number, number>;
   power: Float64Array;
 }
+/** How strong the mix and each part are at every step, not yet compared with their strongest moment. */
+interface Strength {
+  mix: Float64Array;
+  parts: Map<string, Float64Array>;
+}
 interface Song {
   version: number;
   places: SongPart[];
@@ -188,6 +193,8 @@ interface Song {
   count: number;
   mix: Mix;
   solo: Mix;
+  /** US-89: the strength of the version before this one, until this one is measured there. */
+  before: Strength | null;
   /** What to expect until everything was measured. */
   guess: { peak: number; soloPeak: number };
   /** Whether the page knows that nothing gets better. */
@@ -243,6 +250,29 @@ function peakOf(mix: Mix, count: number): { peak: number; next: number | null } 
     if (bound > most) [most, next] = [bound, index];
   }
   return { peak, next };
+}
+
+/** What is known, and otherwise what the version before it had there. */
+function filled(power: Float64Array, isKnown: (index: number) => boolean, before?: Float64Array) {
+  const all = power.slice();
+  if (!before) return all;
+  for (let start = 0; start < all.length; start += STEPS) {
+    if (!isKnown(start / STEPS)) all.set(before.subarray(start, Math.min(start + STEPS, all.length)), start);
+  }
+  return all;
+}
+
+/** Without this, the picture would stand still, or jump, after every change to the song. */
+function strengthOf({ mix, places, pieces, before }: Song): Strength {
+  return {
+    mix: filled(mix.power, (index) => mix.peaks.has(index), before?.mix),
+    parts: new Map(
+      places.map(({ id }, i) => {
+        const { power, known } = pieces[i]!;
+        return [id, filled(power, (index) => known.has(index), before?.parts.get(id))];
+      }),
+    ),
+  };
 }
 
 /** Compares every value with the strongest one, as the engine does. */
@@ -310,6 +340,7 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
       ...{ version, places, pieces: own, count: sectionsIn(duration), finished: false, broken: false },
       mix: mixFor(places, own, steps),
       solo: mixFor(heard, own, steps),
+      before: before && strengthOf(before),
       guess: { peak: expect(places), soloPeak: expect(heard) },
     };
     post({
@@ -370,11 +401,12 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
     const now = performance.now();
     if (!complete && peaks === reported.peaks && now - reported.at < REPORT_MS) return;
     reported = { at: now, peaks };
-    const parts = song.places.map(({ id, gain }, i) => {
-      const { power } = song.pieces[i]!;
+    const strength = strengthOf(song);
+    const parts = song.places.map(({ id, gain }) => {
+      const power = strength.parts.get(id)!;
       return [id, gain ? relative(power) : new Float64Array(power.length)];
     });
-    const energy = { mix: relative(song.mix.power), parts: Object.fromEntries(parts) };
+    const energy = { mix: relative(strength.mix), parts: Object.fromEntries(parts) };
     post({ type: "measured", version: song.version, level, energy, complete });
   }
 
@@ -412,6 +444,7 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
         },
         found.map(({ samples }) => samples.buffer),
       );
+      if (isNow) report(now, false);
       return true;
     }
     if (now.finished) return false;

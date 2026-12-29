@@ -10,6 +10,7 @@ import { asApiError, EditingActions, explain, type Settle, useEditing } from "..
 import { Mistakes } from "../song/Mistakes";
 import { Saver, type SaveServer } from "../song/saving";
 import { SongTools } from "../song/SongTools";
+import { Transport, useSongPlayer } from "../song/Transport";
 import { Unsaved } from "../song/Unsaved";
 import { VersionsDialog } from "./ConflictDialog";
 import { ErrorNotice, Shell } from "./Shell";
@@ -155,6 +156,7 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
   const latest = useCallback(() => doc.getState().text, [doc]);
   useEditing({ text, latest, saver, settleRef, readOnly, undo, redo });
   const [exporting, setExporting] = useState(false);
+  const sound = useSongPlayer(text, score.parts);
 
   return (
     <Shell
@@ -180,8 +182,9 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
       </p>
       {error ? <ErrorNotice error={error} onDismiss={() => saver.dismiss()} /> : null}
       {conflict ? <SongConflict id={song.id} doc={doc} saver={saver} /> : null}
+      <Transport player={sound.player} problem={sound.problem} beatsPerBar={score.beatsPerBar} />
       <SongTools
-        {...{ id: song.id, doc, text, score, tried, readOnly, settleRef }}
+        {...{ id: song.id, doc, text, score, tried, readOnly, settleRef, sound }}
         exporting={
           exporting ? { ...saver.exportSource(text, (hash) => hash), hash: saved.hash, dirty, away } : null
         }
