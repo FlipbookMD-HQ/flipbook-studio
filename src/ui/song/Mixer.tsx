@@ -123,14 +123,14 @@ const FALL = 0.012;
 
 /** The level before a song that is too loud is turned down, so that the cause can be found. */
 function Meter({ player }: { player: Player }) {
-  const sound = useSyncExternalStore(player.subscribe, () => player.sound);
+  const { peak, exact } = useSyncExternalStore(player.subscribe, () => player.level);
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let frame = 0;
     let shown = 0;
     const show = () => {
       cancelAnimationFrame(frame);
-      shown = Math.max(placeOn(player.level), shown - FALL);
+      shown = Math.max(placeOn(player.loudnessNow), shown - FALL);
       // Leaving the page stops the sound when the bar is already gone.
       if (!bar.current) return;
       bar.current.style.setProperty("--level", String(shown));
@@ -144,9 +144,8 @@ function Meter({ player }: { player: Player }) {
     };
   }, [player]);
 
-  const peak = sound?.peak ?? 0;
   const over = tooLoudBy(peak);
-  const text = !sound
+  const text = !exact
     ? "Measuring the level…"
     : over
       ? `${over.toFixed(1)} dB too loud. The whole song is turned down by that much, so it does not distort. Lower some parts to keep the others as they are.`

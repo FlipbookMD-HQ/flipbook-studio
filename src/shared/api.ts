@@ -280,12 +280,11 @@ export type CreateSongRequest = z.infer<typeof CreateSongRequestSchema>;
 export const SaveSongRequestSchema = z.object({ baseHash: Hash, text: z.string() });
 /** US-73: the version to export, so that it is the one on the screen. */
 export const ExportSongRequestSchema = z.object({ hash: Hash });
-export const SongExportSchema = z.object({
-  /** Relative to the workspace. */
-  files: z.array(z.string()),
-  warnings: z.array(SongIssueSchema),
-});
-export type SongExport = z.infer<typeof SongExportSchema>;
+/** What a finished export has: files relative to the workspace, and what to know about them. */
+export interface SongExport {
+  files: string[];
+  warnings: SongIssue[];
+}
 export const SaveSongResponseSchema = z.object({ hash: z.string() });
 
 // POST /api/decks/:id/duplicate (US-20, D26). The copy goes next to the original.
@@ -487,14 +486,17 @@ export type ExportRequest = z.infer<typeof ExportRequestSchema>;
 
 export const ExportJobSchema = z.object({
   id: z.string(),
+  /** The deck or, for a song export, the song. A folder can be both, with one ID. */
   deckId: z.string(),
   preset: z.string(),
-  format: z.enum(["png", "video"]),
+  format: z.enum(["png", "video", "song"]),
   state: z.enum(["running", "done", "failed", "cancelled"]),
   progress: z.object({ done: z.number(), total: z.number() }),
   /** Workspace-relative output folder. */
   outputDir: z.string().nullable(),
   files: z.array(z.string()),
+  /** US-82: what a finished song export has to say. Deck exports do not send it. */
+  warnings: z.array(SongIssueSchema).optional(),
   error: ApiErrorSchema.nullable(),
 });
 export type ExportJob = z.infer<typeof ExportJobSchema>;
@@ -502,7 +504,12 @@ export type ExportJob = z.infer<typeof ExportJobSchema>;
 /** SSE events on GET /api/jobs/:id/events. A new connection first gets the current state. */
 export const JobEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("progress"), done: z.number(), total: z.number() }),
-  z.object({ type: z.literal("done"), outputDir: z.string(), files: z.array(z.string()) }),
+  z.object({
+    type: z.literal("done"),
+    outputDir: z.string(),
+    files: z.array(z.string()),
+    warnings: z.array(SongIssueSchema).optional(),
+  }),
   z.object({ type: z.literal("cancelled"), outputDir: z.string(), files: z.array(z.string()) }),
   z.object({ type: z.literal("failed"), error: ApiErrorSchema }),
 ]);

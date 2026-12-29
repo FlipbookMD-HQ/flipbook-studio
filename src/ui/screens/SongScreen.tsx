@@ -11,6 +11,7 @@ import { SongSaver, type SongServer } from "../song/saving";
 import { NumberField } from "../song/fields";
 import { PartEditor } from "../song/PartEditor";
 import { ExportDialog } from "../song/ExportDialog";
+import { blocksPast, guessEnd } from "../song/blocks";
 import { Mixer } from "../song/Mixer";
 import { followNames } from "../song/mix";
 import { SoundEditor } from "../song/SoundEditor";
@@ -27,6 +28,7 @@ const ROOTS = Array.from({ length: 64 }, (_, i) => i + 21);
 /** How often a song with a mistake is read again, so a fix in another program shows by itself. */
 const RECHECK_MS = 2000;
 
+const counted = (count: number, what: string) => `${count} ${what}${count === 1 ? "" : "s"}`;
 const asApiError = (error: Error): ApiError =>
   error instanceof ApiRequestError ? error.error : { code: "INTERNAL", message: error.message };
 
@@ -296,6 +298,20 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
 
   const change = (path: SongPath, value: SongValue) => doc.set(path, value);
 
+  /** US-82: the notes of the song before it got shorter, by the second where they start. */
+  const [longer, setLonger] = useState<{ duration: number; notes: number[] } | null>(null);
+  const setLength = (duration: number) => {
+    const { sound } = player;
+    if (sound && duration < score.duration && !(longer && longer.duration >= score.duration))
+      setLonger({ duration: score.duration, notes: sound.notes.map((note) => note.time) });
+    return change(["duration"], duration);
+  };
+  const notesLost =
+    longer && score.duration < longer.duration
+      ? longer.notes.filter((time) => time >= score.duration).length
+      : 0;
+  const blocksLost = blocksPast(score.parts, guessEnd(score));
+
   const [first] = score.tempo;
   const steady = score.tempo.length === 1;
   // A song without a tempo of its own gets one; otherwise only the number changes.
@@ -367,7 +383,8 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
           label="Length"
           unit="seconds"
           value={score.duration}
-          onChange={(value) => change(["duration"], value)}
+          hint="Up to 300 seconds."
+          onChange={setLength}
         />
         {steady ? (
           <NumberField label="Tempo" unit="beats per minute" value={first!.bpm} onChange={setTempo} />
@@ -418,6 +435,20 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
           onChange={(value) => change(["seed"], value)}
         />
       </fieldset>
+      <p className="muted" role="status" data-testid="song-lost">
+        {notesLost || blocksLost ? (
+          <>
+            The song ends at {clock(score.duration)}.
+            {notesLost
+              ? ` ${counted(notesLost, "note")} after that ${notesLost === 1 ? "is" : "are"} no longer heard.`
+              : ""}
+            {blocksLost
+              ? ` ${counted(blocksLost, "block")} on the timeline ${blocksLost === 1 ? "goes" : "go"} past the end.`
+              : ""}{" "}
+            Nothing was removed from the song: make it longer to hear them again.
+          </>
+        ) : null}
+      </p>
       <Timeline
         doc={doc}
         score={score}

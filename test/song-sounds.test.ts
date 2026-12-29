@@ -33,7 +33,7 @@ const scoreOf = (text: string): Score => {
 };
 const heard = (text: string) => {
   const score = scoreOf(text);
-  return score.parts.map(({ id }) => engine.renderPart(score, id));
+  return score.parts.map(({ id }) => engine.renderSection(score, id, 0, 300 * 48_000).samples);
 };
 
 describe("a sound's settings", () => {

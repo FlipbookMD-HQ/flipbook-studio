@@ -197,10 +197,10 @@ test("adds a block with a double click, and offers to remove a part without bloc
 
 test("adds, copies, renames and removes parts, and the others sound the same", async ({ page }) => {
   await open(page, "band");
-  const { parse, renderPart } = await engine;
+  const { parse, renderSection } = await engine;
   const sounds = async () => {
     const score = parse(await readFile(BAND, "utf8")).score!;
-    return new Map(score.parts.map(({ id }) => [id, renderPart(score, id)]));
+    return new Map(score.parts.map(({ id }) => [id, renderSection(score, id, 0, 300 * 48_000).samples]));
   };
   const before = await sounds();
   const same = async (names: Record<string, string>) => {

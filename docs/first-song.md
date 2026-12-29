@@ -11,7 +11,7 @@ A song in Studio is a set of rules. You choose how a part moves and how it sound
 
 You get a song that already plays, with three parts: a kick, a bass and a lead. Press **Play**. It can keep playing while you change things, and each change is heard a moment later.
 
-At the top you can change the **Tempo**, the **Scale**, the length (up to 60 seconds) and the **Seed**. Another seed gives other notes from the same rules.
+At the top you can change the **Tempo**, the **Scale**, the length (up to 300 seconds) and the **Seed**. Another seed gives other notes from the same rules.
 
 ## 2. Change the rules
 
@@ -45,7 +45,7 @@ In the **Mixer**, set the **Volume** and **Pan** of each part.
 
 ## 6. Save and export
 
-Click **Save**, then **Export**. The window tells you about muted parts and loudness before it starts. You get three files:
+Click **Save**, then **Export**. The window tells you about muted parts and loudness before it starts, and shows how far the export is. A long song takes a few seconds; you can close the window meanwhile, and the export goes on. You get three files:
 
 | File         | What it is                                     |
 | ------------ | ---------------------------------------------- |

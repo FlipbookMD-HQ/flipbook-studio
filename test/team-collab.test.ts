@@ -305,3 +305,48 @@ describe("US-34: Team git author attribution & actor-scoped undo journal", () =>
     expect(finalDetail.slides[0].draft.markdown).toBe("# Slide 1 Grace v2");
   });
 });
+
+describe("access to jobs", () => {
+  it("lets only who may see a deck or song follow or cancel its export", async () => {
+    const { app, deckA, deckB, ada, grace } = await setupTeamWorkspace();
+    const request = (who: { cookie: string; csrf: string }, method: string, at: string, body?: unknown) =>
+      app.request(`/api${at}`, {
+        method,
+        headers: teamHeaders(who.cookie, who.csrf, { "content-type": "application/json" }),
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+    expect(
+      (await request(ada, "PUT", `/auth/decks/${deckA}/access`, { mode: "allowlist", userIds: [] })).status,
+    ).toBe(200);
+    const start = (deckId: string, format: "png" | "song") =>
+      app.jobs.start(
+        { deckId, preset: "x", format, outputDir: "out" },
+        1,
+        ({ signal }) =>
+          new Promise((resolve) =>
+            signal.addEventListener("abort", () => resolve({ outputDir: "out", files: [], cancelled: true })),
+          ),
+        () => ({ code: "INTERNAL", message: "" }),
+      ).id;
+    for (const format of ["png", "song"] as const) {
+      const [hidden, open] = [start(deckA, format), start(deckB, format)];
+      for (const [method, at] of [
+        ["GET", `/jobs/${hidden}/events`],
+        ["DELETE", `/jobs/${hidden}`],
+        ["GET", `/songs/${deckA}/export`],
+      ] as const) {
+        const refused = await request(grace, method, at);
+        expect([method, at, refused.status]).toEqual([method, at, 403]);
+        expect(await refused.json()).toMatchObject({ error: { code: "FORBIDDEN" } });
+      }
+      expect(app.jobs.get(hidden)!.state).toBe("running");
+      // Without an account, not even the ID can be checked.
+      expect(
+        (await app.request(`/api/jobs/${open}/events`, { headers: teamHeaders(null, null) })).status,
+      ).toBe(401);
+      expect((await request(grace, "DELETE", `/jobs/${open}`)).status).toBe(200);
+      expect(await (await request(grace, "GET", `/jobs/${open}/events`)).text()).toContain("cancelled");
+      expect((await request(ada, "DELETE", `/jobs/${hidden}`)).status).toBe(200);
+    }
+  });
+});

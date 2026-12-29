@@ -31,31 +31,45 @@ export function sidesOf({ gain, pan }: Pick<Place, "gain" | "pan">): readonly [n
   return [gain * Math.SQRT2 * Math.cos(angle), gain * Math.SQRT2 * Math.sin(angle)];
 }
 
-/** The loudest moment of a mix; 1 is the most that can be played. */
-export function loudest(parts: { gain: number; pan: number; samples: Float32Array }[]): number {
-  const BLOCK = 4096;
+/** Samples that one energy value describes: 60 values a second, as in `beats.json`. */
+export const STEP = 800;
+
+/** The loudest moment of a mix, where 1 is the most that can be played, and the strength of each step. */
+export function measureMix(parts: { gain: number; pan: number; samples: Float32Array }[]): {
+  peak: number;
+  power: Float64Array;
+} {
   const heard = parts.filter((part) => part.gain);
-  const length = Math.max(0, ...heard.map((part) => part.samples.length));
+  const length = Math.max(0, ...parts.map((part) => part.samples.length));
   const levels = heard.map(sidesOf);
-  const left = new Float64Array(BLOCK);
-  const right = new Float64Array(BLOCK);
+  const left = new Float64Array(STEP);
+  const right = new Float64Array(STEP);
+  const power = new Float64Array(Math.ceil(length / STEP));
   let peak = 0;
-  for (let start = 0; start < length; start += BLOCK) {
+  for (let step = 0; heard.length && step < power.length; step++) {
+    const start = step * STEP;
+    const size = Math.min(STEP, length - start);
     left.fill(0);
     right.fill(0);
     heard.forEach(({ samples }, p) => {
       const [toLeft, toRight] = levels[p]!;
-      const size = Math.min(BLOCK, samples.length - start);
       for (let i = 0; i < size; i++) {
         const value = samples[start + i]!;
         left[i]! += value * toLeft;
         right[i]! += value * toRight;
       }
     });
-    for (let i = 0; i < BLOCK; i++) peak = Math.max(peak, Math.abs(left[i]!), Math.abs(right[i]!));
+    let sum = 0;
+    for (let i = 0; i < size; i++) {
+      const [l, r] = [left[i]!, right[i]!];
+      peak = Math.max(peak, Math.abs(l), Math.abs(r));
+      sum += l * l + r * r;
+    }
+    power[step] = Math.sqrt(sum / size);
   }
-  return peak;
+  return { peak, power };
 }
+export const loudest = (parts: Parameters<typeof measureMix>[0]): number => measureMix(parts).peak;
 
 /**
  * What a mix can reach, worked out from one whose loudest moment is known, so that a change can be
