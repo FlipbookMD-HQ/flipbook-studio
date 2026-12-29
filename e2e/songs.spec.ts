@@ -128,9 +128,10 @@ test("plays, jumps, repeats, changes the tempo while playing, and stops", async 
   await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
   await page.getByLabel("Tempo").fill("150");
   await page.getByLabel("Tempo").press("Enter");
-  // At 150 beats a minute, the second bar is from 1.6 to 3.2 seconds.
+  // At 150 beats a minute, the second bar is from 1.6 to 3.2 seconds. At the old tempo it starts at
+  // 2.29, so an earlier place shows that the new sound plays.
   await expect(position).toHaveAttribute("max", "16");
-  await expect.poll(now).toBeLessThan(3.21);
+  await expect.poll(now, { intervals: [50] }).toBeLessThan(2.28);
   await expect(page.getByTestId("song-position")).toContainText("Bar 2,");
 
   await page.getByRole("button", { name: "Stop" }).click();
