@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createBrowserRouter } from "react-router-dom";
@@ -17,11 +17,17 @@ import { SettingsScreen } from "./screens/SettingsScreen";
 import { SetupAdminScreen } from "./screens/SetupAdminScreen";
 import { LoginScreen } from "./screens/LoginScreen";
 import { AuthGate } from "./auth";
+import { Shell } from "./screens/Shell";
 import { registerStudioWorker } from "./pwa";
 import "./styles.css";
 import "./express-theme.css";
 
 registerStudioWorker();
+
+/** US-89: it brings all of Three.js, so it is loaded only when a video is opened. */
+const VideoScreen = lazy(async () => ({
+  default: (await import("./screens/VideoScreen")).VideoScreen,
+}));
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
@@ -38,6 +44,14 @@ const router = createBrowserRouter([
       { path: "/decks/:id", element: <DeckStudioScreen /> },
       { path: "/decks/:id/slides/:slideId", element: <DeckStudioScreen /> },
       { path: "/songs/:id", element: <SongScreen /> },
+      {
+        path: "/videos/:id",
+        element: (
+          <Suspense fallback={<Shell>Loading video…</Shell>}>
+            <VideoScreen />
+          </Suspense>
+        ),
+      },
       { path: "/kits/themes", element: <ThemesScreen /> },
       { path: "/kits/themes/new", element: <ThemeEditor /> },
       { path: "/kits/themes/:scope/:name", element: <ThemeEditor /> },
@@ -61,7 +75,8 @@ const router = createBrowserRouter([
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      {/* US-89: as a transition, a new page would wait until the marker of a playing song stands still. */}
+      <RouterProvider router={router} useTransitions={false} />
     </QueryClientProvider>
   </StrictMode>,
 );

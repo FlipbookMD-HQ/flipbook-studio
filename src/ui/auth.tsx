@@ -147,3 +147,9 @@ function AuthRouteGuard() {
 
   return <Outlet />;
 }
+
+/** US-22: viewers of a team look, but change nothing. */
+export function useReadOnly(): boolean {
+  const auth = useAuth();
+  return auth?.session?.mode === "team" && auth.session.user?.role === "viewer";
+}

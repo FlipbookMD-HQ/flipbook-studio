@@ -56,8 +56,10 @@ interface Pass extends Range {
   at: number;
   /** Seconds before `at` in which the pass fades in. */
   lead: number;
-  /** Whether another pass follows, so that this one has to fade out. */
+  /** Whether another pass follows. */
   repeats: boolean;
+  /** Whether it ends before the song does, so that it has to fade out. */
+  fades: boolean;
   parts: PassPart[];
   /** The next section to place, and the last one that it needs. */
   next: number;
@@ -73,7 +75,7 @@ const endOf = (pass: Pass) => pass.at + pass.to - pass.from;
 /** How loud a pass is at a time on the audio clock. */
 function levelAt(pass: Pass, time: number): number {
   const rise = pass.lead ? (time - pass.at + pass.lead) / pass.lead : 1;
-  const fall = pass.repeats ? (endOf(pass) - time) / FADE : 1;
+  const fall = pass.fades ? (endOf(pass) - time) / FADE : 1;
   return Math.min(1, Math.max(0, Math.min(rise, fall)));
 }
 
@@ -139,7 +141,7 @@ export class Player {
   #level: Level = SILENT;
   #energy: Energy | null = null;
   /** A newer version that takes over once its first sections are there. */
-  #next: { sound: SongSound; level: Level } | null = null;
+  #next: { sound: SongSound; level: Level; energy?: Energy; complete?: boolean } | null = null;
   /** The last version that worked, for when a newer one turns out not to. */
   #good: { sound: SongSound; level: Level; measured: boolean } | null = null;
   #worked = false;
@@ -150,6 +152,8 @@ export class Player {
   #state: PlayerState = "stopped";
   /** The position while nothing plays. */
   #rest = 0;
+  /** US-89: seconds to play instead of the song's own length: less of it, or silence after it. */
+  #length: number | null = null;
   /** The repeated range, in beats, so it stays on the same music when the tempo changes. */
   #range: Range | null = null;
   #timer: ReturnType<typeof setInterval> | undefined;
@@ -180,6 +184,10 @@ export class Player {
   get energy(): Energy | null {
     return this.#energy;
   }
+  /** US-89: where playing ends, in seconds. */
+  get end(): number {
+    return this.#length ?? this.#sound?.duration ?? 0;
+  }
   /** Whether the song can start at the current position. */
   get isReady(): boolean {
     return this.#sound !== null && this.#isReady(this.#sound, this.#startPlace());
@@ -205,6 +213,22 @@ export class Player {
   };
   #changed() {
     for (const listener of this.#listeners) listener();
+  }
+
+  /** US-89: a scene can be longer or shorter than its song. Null plays the song as it is. */
+  setLength(seconds: number | null) {
+    if (seconds === this.#length) return;
+    const before = this.end;
+    this.#length = seconds;
+    if (!this.#sound || this.end === before) return;
+    if (this.#state === "playing") {
+      const at = this.#soon();
+      const place = this.#positionAt(at);
+      if (place < this.end) this.#go(place, at);
+      else this.seek(this.end);
+    } else this.#rest = Math.min(this.#rest, this.end);
+    this.#changed();
+    this.#ask();
   }
 
   /** Uses a new version of the song. While playing, it takes over at the same beat, once it is ready. */
@@ -244,7 +268,9 @@ export class Player {
 
   /** Uses what the worker found out about the level and the strength of a version. */
   measure(version: number, level: Level, energy?: Energy, complete = false) {
-    if (this.#next?.sound.version === version) this.#next.level = level;
+    // What is known before a version takes over must not be lost: nothing may come after it.
+    if (this.#next?.sound.version === version)
+      this.#next = { ...this.#next, level, ...(energy ? { energy, complete } : {}) };
     if (this.#sound?.version !== version) return;
     const isNew = JSON.stringify(level) !== JSON.stringify(this.#level);
     this.#level = level;
@@ -279,6 +305,7 @@ export class Player {
   /** Switches to a version of the song: at once, and at the same beat. */
   #adopt(sound: SongSound, level: Level) {
     const before = this.#sound;
+    const measured = this.#next?.sound === sound ? this.#next : null;
     // A version that was measured to its end is known to work everywhere.
     const worked = this.#worked || this.#measured || this.isReady;
     if (before && worked && (this.#measured || !this.#good?.measured))
@@ -286,7 +313,9 @@ export class Player {
     this.#sound = sound;
     this.#level = level;
     this.#next = null;
-    this.#worked = this.#measured = false;
+    if (measured?.energy) this.#energy = measured.energy;
+    this.#worked = false;
+    this.#measured = measured?.complete ?? false;
     if (this.#state === "playing" && this.#context) {
       const at = this.#soon();
       const place = this.#sameBeat(before, sound, this.#positionAt(at));
@@ -300,10 +329,13 @@ export class Player {
   }
 
   #sameBeat(before: SongSound | null, sound: SongSound, time: number): number {
+    // After the end of the song, there are no beats.
     const steady =
-      !before || before.beatTimes.every((at, i) => i >= sound.beatTimes.length || at === sound.beatTimes[i]);
+      !before ||
+      time > before.duration ||
+      before.beatTimes.every((at, i) => i >= sound.beatTimes.length || at === sound.beatTimes[i]);
     const place = steady ? time : timeAt(sound, Math.min(beatAt(before, time), sound.endBeat));
-    return Math.min(place, sound.duration);
+    return Math.min(place, this.#length ?? sound.duration);
   }
 
   /** Lets a newer version take over when it is ready where the song plays. */
@@ -321,6 +353,7 @@ export class Player {
   #isReady(sound: SongSound, place: number): boolean {
     const range = this.#repeated(sound);
     const inside = range && place < range.to ? range : null;
+    if (place - FADE >= sound.duration && !inside) return true; // Only silence.
     const until = place + MARGIN;
     const needed = [
       sectionAt(sound, place - FADE),
@@ -452,7 +485,7 @@ export class Player {
   }
 
   seek(seconds: number) {
-    const place = whole(Math.min(Math.max(0, seconds), this.#sound?.duration ?? 0));
+    const place = whole(Math.min(Math.max(0, seconds), this.end));
     if (this.#state === "playing") this.#go(place, this.#soon());
     this.#rest = place;
     this.#resume();
@@ -542,7 +575,7 @@ export class Player {
   #repeated(sound = this.#sound): Range | null {
     if (!sound || !this.#range) return null;
     const from = whole(timeAt(sound, this.#range.from));
-    const to = whole(timeAt(sound, this.#range.to));
+    const to = whole(Math.min(timeAt(sound, this.#range.to), this.#length ?? Infinity));
     // Nothing is left to repeat when the song became shorter than the range.
     return to - from > 2 * FADE ? { from, to } : null;
   }
@@ -557,7 +590,7 @@ export class Player {
   #startPlace(): number {
     const range = this.#repeated();
     if (range && (this.#rest < range.from || this.#rest >= range.to)) return range.from;
-    return this.#rest >= (this.#sound?.duration ?? Infinity) ? 0 : this.#rest;
+    return this.#sound && this.#rest >= this.end ? 0 : this.#rest;
   }
 
   #begin() {
@@ -625,24 +658,27 @@ export class Player {
   }
 
   #start(from: number, at: number): Pass {
-    const { duration } = this.#sound!;
     const range = this.#repeated();
     const repeats = range !== null && from < range.to;
     // Start a little early and quietly, so the first beat is already at full strength.
     const lead = whole(Math.min(FADE, from));
     const sound = this.#sound!;
-    const to = repeats ? range.to : duration;
+    const to = repeats ? range.to : this.end;
+    const fades = repeats || to < sound.duration;
+    const begin = from - lead;
     const pass: Pass = {
-      ...{ at, from, to, lead, repeats, parts: [] },
-      ...{ next: sectionAt(sound, from - lead), last: sectionBefore(sound, to) },
+      ...{ at, from, to, lead, repeats, fades, parts: [] },
+      ...{ next: sectionAt(sound, begin), last: sectionBefore(sound, Math.min(to, sound.duration)) },
     };
     const context = this.#context!;
     const end = endOf(pass);
-    for (const { id, piece } of sound.parts) {
+    // After the song, the pass only counts the time.
+    if (begin >= sound.duration) pass.next = pass.last + 1;
+    for (const { id, piece } of begin < sound.duration ? sound.parts : []) {
       const fade = new GainNode(context);
       fade.gain.setValueAtTime(lead ? 0 : 1, at - lead);
       if (lead) fade.gain.linearRampToValueAtTime(1, at);
-      if (repeats) {
+      if (fades) {
         fade.gain.setValueAtTime(1, Math.max(at, end - FADE));
         fade.gain.linearRampToValueAtTime(0, end);
       }
@@ -671,7 +707,7 @@ export class Player {
           if (isLast || !this.#passes.includes(pass)) if (!sources.size) fade.disconnect();
         };
         source.start(whole(pass.at + first - pass.from), whole(first - starts));
-        if (pass.repeats && isLast) source.stop(endOf(pass)); // Only allowed once it has a start.
+        if (pass.fades && isLast) source.stop(endOf(pass)); // Only allowed once it has a start.
         sources.add(source);
       }
     }

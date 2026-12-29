@@ -17,9 +17,18 @@ import { encodeDeckId, resolveInside } from "./paths.js";
 import type { DraftKey } from "./song-drafts.js";
 import { TMP_DIR } from "./workspace.js";
 
-const PROJECT_FILE = "project.yml";
+export const PROJECT_FILE = "project.yml";
 const SONG_FILE = ".score.yml";
-const WRITE_ERRORS = new Set(["EACCES", "EPERM", "ENOSPC", "EROFS", "EDQUOT", "EISDIR", "EBUSY", "ENOENT"]);
+export const WRITE_ERRORS = new Set([
+  "EACCES",
+  "EPERM",
+  "ENOSPC",
+  "EROFS",
+  "EDQUOT",
+  "EISDIR",
+  "EBUSY",
+  "ENOENT",
+]);
 
 /** A song's place in the workspace. Its ID is built like a deck's (data-model: DeckId). */
 interface SongEntry {
@@ -29,35 +38,50 @@ interface SongEntry {
   absolute: string;
   kind: "project" | "single";
   title: string;
+  /** US-87: the project also has a scene, so it is listed as a video. */
+  video: boolean;
 }
 
 let engine: Promise<Engine> | undefined;
 /** Score's engine, for its checks: the same ones, with the same messages, as in the CLI. */
-function scoreEngine(): Promise<Engine> {
+export function scoreEngine(): Promise<Engine> {
   engine ??= fs
     .readFile(fileURLToPath(import.meta.resolve("@flipbook-md/score/engine.wasm")))
     .then((wasm) => createEngine(wasm));
   return engine;
 }
 
-/** The title and whether there is a song, from a project folder's `project.yml`. */
-async function readProject(dir: string): Promise<{ title?: string; hasSong: boolean } | null> {
+/** The title and whether there is a song and a scene, from a project folder's `project.yml`. */
+async function readProject(
+  dir: string,
+): Promise<{ title?: string; hasSong: boolean; hasScene: boolean } | null> {
   const text = await fs.readFile(path.join(dir, PROJECT_FILE), "utf8").catch(() => null);
   if (text === null) return null;
   try {
-    const data = parseYaml(text) as { title?: unknown; score?: unknown } | null;
+    const data = parseYaml(text) as { title?: unknown; score?: unknown; scenes?: unknown } | null;
     const title = typeof data?.title === "string" ? data.title.trim() : "";
-    return { hasSong: data?.score != null, ...(title ? { title } : {}) };
+    const scenes = data?.scenes;
+    const hasScene = scenes != null && !(Array.isArray(scenes) && !scenes.length);
+    return { hasSong: data?.score != null, hasScene, ...(title ? { title } : {}) };
   } catch {
     // It cannot be read, so it may have a song. Listing it shows the mistake.
-    return { hasSong: true };
+    return { hasSong: true, hasScene: false };
   }
 }
 
-/** Top-level songs only, as with decks: `*.score.yml` files, and folders whose project names one. */
-async function findSongs(root: string): Promise<SongEntry[]> {
+interface ProjectEntry {
+  relative: string;
+  absolute: string;
+  title: string;
+  hasSong: boolean;
+  hasScene: boolean;
+}
+
+/** Top level only, as with decks: folders with a project, and `*.score.yml` files. */
+async function findEntries(root: string): Promise<{ projects: ProjectEntry[]; files: SongEntry[] }> {
   const realRoot = await fs.realpath(root);
-  const songs: SongEntry[] = [];
+  const projects: ProjectEntry[] = [];
+  const files: SongEntry[] = [];
   for (const entry of await fs.readdir(realRoot, { withFileTypes: true })) {
     const { name } = entry;
     if (name.startsWith(".") || name === TMP_DIR) continue;
@@ -70,15 +94,30 @@ async function findSongs(root: string): Promise<SongEntry[]> {
       continue; // A broken link, or one that leaves the workspace.
     }
     if (stat.isFile() && name.endsWith(SONG_FILE)) {
-      songs.push({ relative: name, absolute, kind: "single", title: name.slice(0, -SONG_FILE.length) });
+      const title = name.slice(0, -SONG_FILE.length);
+      files.push({ relative: name, absolute, kind: "single", title, video: false });
     } else if (stat.isDirectory()) {
       const project = await readProject(absolute);
-      if (project?.hasSong)
-        songs.push({ relative: name, absolute, kind: "project", title: project.title ?? name });
+      if (project) projects.push({ relative: name, absolute, title: name, ...project });
     }
   }
-  return songs.sort((a, b) => a.title.localeCompare(b.title));
+  return { projects, files };
 }
+
+const byTitle = (a: { title: string }, b: { title: string }) => a.title.localeCompare(b.title);
+
+/** Every song, also the songs of videos. */
+async function findSongs(root: string): Promise<SongEntry[]> {
+  const { projects, files } = await findEntries(root);
+  const songs = projects.flatMap(({ relative, absolute, title, hasSong, hasScene }): SongEntry[] =>
+    hasSong ? [{ relative, absolute, title, kind: "project", video: hasScene }] : [],
+  );
+  return [...files, ...songs].sort(byTitle);
+}
+
+/** US-87: the projects with a scene. */
+export const findVideos = async (root: string): Promise<ProjectEntry[]> =>
+  (await findEntries(root)).projects.filter((project) => project.hasScene).sort(byTitle);
 
 export async function findSong(root: string, id: string): Promise<SongEntry> {
   const song = (await findSongs(root)).find((entry) => encodeDeckId(entry.relative) === id);
@@ -142,23 +181,35 @@ async function summarize(root: string, song: SongEntry): Promise<SongSummary> {
 }
 
 export async function listSongs(root: string): Promise<SongSummary[]> {
-  return Promise.all((await findSongs(root)).map((song) => summarize(root, song)));
+  const songs = (await findSongs(root)).filter((song) => !song.video);
+  return Promise.all(songs.map((song) => summarize(root, song)));
 }
 
 /** A song as it is on disk now. With a mistake in it, `score` is null and `issues` explains it. */
 export async function readSong(root: string, id: string) {
-  const { relative, kind, title, absolute } = await findSong(root, id);
-  const file = await songFile(root, { relative, kind, title, absolute });
+  const song = await findSong(root, id);
+  const { relative, kind, title, video } = song;
+  const file = await songFile(root, song);
   const bytes = await readBytes(file);
   const text = bytes.toString("utf8");
   const { score, issues } = (await scoreEngine()).parse(text, file.relative);
-  return { path: relative, kind, title, file: file.relative, text, hash: hashBytes(bytes), score, issues };
+  return {
+    path: relative,
+    kind,
+    title,
+    video,
+    file: file.relative,
+    text,
+    hash: hashBytes(bytes),
+    score,
+    issues,
+  };
 }
 
 /** GET /api/songs/:id. A song with mistakes is returned with them, and is not changed. */
 export async function songDetail(root: string, id: string): Promise<Omit<SongDetail, "draft">> {
-  const { text, hash, issues, path, kind, title, file } = await readSong(root, id);
-  return { song: { id, path, kind, title, file }, text, hash, issues };
+  const { text, hash, issues, path, kind, title, file, video } = await readSong(root, id);
+  return { song: { id, path, kind, title, file, video }, text, hash, issues };
 }
 
 /** POST /api/songs: a new folder with a song that already plays. */

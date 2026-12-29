@@ -7,6 +7,9 @@ import {
   type CreateSongRequest,
   SaveSongResponseSchema,
   SongDetailSchema,
+  SaveVideoResponseSchema,
+  VideoDetailSchema,
+  type VideoTexts,
   type PatchDeckRequest,
   DeckComparisonSchema,
   KitComparisonSchema,
@@ -266,6 +269,26 @@ export const getSongExport = (id: string) =>
   songFetch(`${songUrl(id)}/export`, z.object({ job: ExportJobSchema.nullable() }));
 export const deleteSongDraft = (id: string) =>
   songFetch(`${songUrl(id)}/draft`, z.undefined(), { method: "DELETE" });
+
+const videoUrl = (id: string) => `/api/videos/${encodeURIComponent(id)}`;
+/** A picture, character or track of a video. Another `version` makes the browser load it again. */
+export const videoFileUrl = (id: string, src: string, version = "") =>
+  `${videoUrl(id)}/files/${src.split("/").map(encodeURIComponent).join("/")}?v=${encodeURIComponent(version)}`;
+export const getVideo = (id: string) => songFetch(videoUrl(id), VideoDetailSchema);
+export const createVideo = (request: CreateSongRequest) =>
+  apiFetch("/api/videos", VideoDetailSchema, { method: "POST", body: JSON.stringify(request) });
+export const saveVideo = (id: string, texts: VideoTexts) =>
+  songFetch(videoUrl(id), SaveVideoResponseSchema, { method: "PUT", body: JSON.stringify(texts) });
+export const putVideoDraft = (id: string, texts: VideoTexts) => {
+  const body = JSON.stringify(texts);
+  return songFetch(`${videoUrl(id)}/draft`, z.undefined(), {
+    method: "PUT",
+    body,
+    keepalive: body.length < 30_000, // See putSongDraft.
+  });
+};
+export const deleteVideoDraft = (id: string) =>
+  songFetch(`${videoUrl(id)}/draft`, z.undefined(), { method: "DELETE" });
 
 export const previewSlide = (
   deckId: string,

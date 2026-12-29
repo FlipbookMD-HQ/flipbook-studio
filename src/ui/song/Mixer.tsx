@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Part, Score } from "@flipbook-md/score/browser";
-import type { SongDocument } from "./document";
+import type { SongEdits } from "./document";
 import { NumberField } from "./fields";
 import { LOUDEST, placesOf, toDb, tooLoudBy } from "./mix";
 import type { Player } from "./player";
@@ -22,7 +22,7 @@ export function Mixer({
   player,
   readOnly,
 }: {
-  doc: SongDocument;
+  doc: SongEdits;
   score: Score;
   solo: readonly string[];
   onSolo: (solo: readonly string[]) => void;

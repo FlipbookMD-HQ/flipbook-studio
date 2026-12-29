@@ -13,13 +13,17 @@ const fresh = (workspace: string, port: number, source = "") => {
   return { ...server, command: `node e2e/fresh-workspace.mjs ${workspace} ${source} && ${server.command}` };
 };
 
+const IN_ALL = ["sound.spec.ts", "video-preview.spec.ts"];
+// US-89: on GitHub, Firefox shows no scene and plays no sound, so it checks the preview only on a developer's computer.
+const IN_FIREFOX = process.env.CI ? ["sound.spec.ts"] : IN_ALL;
+
 export default defineConfig({
   testDir: "e2e",
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    // US-80: sound is made by the browser itself, so it is checked in all three.
-    { name: "firefox", use: { ...devices["Desktop Firefox"] }, testMatch: "sound.spec.ts" },
-    { name: "webkit", use: { ...devices["Desktop Safari"] }, testMatch: "sound.spec.ts" },
+    // US-80, US-89: sound and scenes are made by the browser itself, so they are checked in all three.
+    { name: "firefox", use: { ...devices["Desktop Firefox"] }, testMatch: IN_FIREFOX },
+    { name: "webkit", use: { ...devices["Desktop Safari"] }, testMatch: IN_ALL },
   ],
   webServer: [
     studio("fixtures/ws", 4391),

@@ -125,6 +125,19 @@ Songs live in the same folder as your decks. A song is a folder with a `project.
 </details>
 
 <details>
+<summary><strong>Videos</strong></summary>
+
+A video is a Flipbook Motion project: a folder with a `project.yml` that names a scene (`*.scene.yml`) and, usually, a song. **New video** starts one from an example that already works.
+
+- **Play** (or Space) shows the scene with its song, in 9:16, 16:9 or both. The scene follows the open song, so nothing has to be exported while you work. Changes show at once, also while it plays.
+- **On a slow computer** the preview leaves out pictures, never sound. The exported videos have every picture.
+- **Scene** and **Song** switch between the two. They share one Undo and one Save, and Studio never saves only half of a change.
+- **A mistake in one file** does not stop you from working on the other. Studio shows the line and how to fix it, and leaves the file alone.
+- **Studio shows the first scene** of a project, and says how many others there are.
+
+</details>
+
+<details>
 <summary><strong>Duplicate decks and kits</strong></summary>
 
 - **Decks:** **Duplicate** on a deck's card or screen saves a copy next to the original, named `<name>-copy`, and opens it. Exports in `dist/`, hidden files such as `.git`, and symlinks aren't copied.
