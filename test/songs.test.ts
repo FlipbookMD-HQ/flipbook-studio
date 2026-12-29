@@ -31,7 +31,7 @@ async function setup(files: Record<string, string> = {}) {
 type Failure = { error: { code: string; message: string; path?: string; details?: { issues: unknown[] } } };
 
 describe("the song list", () => {
-  it("finds projects, Motion projects and single files, but not decks or other folders", async () => {
+  it("finds projects and single files, but not decks, videos or other folders", async () => {
     const { call } = await setup({
       "loop.score.yml": SONG,
       "video/project.yml": "version: 1\ntitle: Video\nscore: a.score.yml\nscenes: [main.scene.yml]\n",
@@ -52,7 +52,6 @@ describe("the song list", () => {
         parts: 1,
         error: null,
       },
-      expect.objectContaining({ path: "video", title: "Video" }),
     ]);
     expect(decks.map((deck) => deck.path)).toEqual(["deck"]);
   });
@@ -99,6 +98,7 @@ describe("opening a song", () => {
         kind: "project",
         title: "Morning song",
         file: "my-song/track.score.yml",
+        video: false,
       },
       text: SONG,
       hash: sha(SONG),

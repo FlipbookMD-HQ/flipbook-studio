@@ -9,4 +9,6 @@ export default defineConfig({
   target: "node20",
   sourcemap: true,
   clean: true,
+  // It reads its example from its own folder. Not needed any more once it is in "dependencies" (US-89).
+  external: ["@flipbook-md/motion"],
 });

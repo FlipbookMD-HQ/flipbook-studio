@@ -85,6 +85,10 @@ export const ERROR_CODES = [
   "SONG_NOT_FOUND",
   "SONG_EXISTS",
   "SONG_INVALID",
+  // US-87: videos.
+  "VIDEO_NOT_FOUND",
+  "VIDEO_EXISTS",
+  "SCENE_INVALID",
   "INTERNAL",
 ] as const;
 
@@ -160,6 +164,8 @@ export type SongDraft = z.infer<typeof SongDraftSchema>;
 export const SongDetailSchema = z.object({
   song: SongSummarySchema.pick({ id: true, path: true, kind: true, title: true }).extend({
     file: z.string(),
+    /** US-87: it belongs to a video, which is opened as a whole. */
+    video: z.boolean(),
   }),
   text: z.string(),
   hash: z.string(),
@@ -169,10 +175,81 @@ export const SongDetailSchema = z.object({
 });
 export type SongDetail = z.infer<typeof SongDetailSchema>;
 
+// US-87: videos. A Motion project with a scene, together with its song.
+export const VideoSummarySchema = z.object({
+  id: z.string(),
+  path: z.string(),
+  title: z.string(),
+  /** Seconds. */
+  duration: z.number(),
+  /** The song's file inside the project. Null for a scene without music. */
+  song: z.string().nullable(),
+  /** The first problem. */
+  error: ApiErrorSchema.nullable(),
+});
+export type VideoSummary = z.infer<typeof VideoSummarySchema>;
+
+/** A file that the scene uses, and why it cannot be used if there is a problem. */
+export const VideoFileSchema = z.object({
+  src: z.string(),
+  type: z.enum(["image", "character", "timing"]),
+  /** Changes with the file. */
+  version: z.string(),
+  clips: z.array(z.string()).optional(),
+  track: z
+    .object({
+      duration: z.number(),
+      notes: z.array(z.string()).readonly(),
+      energy: z.array(z.string()).readonly(),
+    })
+    .optional(),
+  problem: SongIssueSchema.nullable(),
+});
+export type VideoFile = z.infer<typeof VideoFileSchema>;
+
+/** The scene or the song of a video, as it is on disk. */
+export const VideoTextSchema = z.object({
+  /** Inside the project. */
+  file: z.string(),
+  text: z.string(),
+  hash: z.string(),
+  issues: z.array(SongIssueSchema),
+});
+export type VideoText = z.infer<typeof VideoTextSchema>;
+
+const VideoChangeSchema = SongDraftSchema.omit({ savedAt: true });
+/** The texts that were changed. */
+export const VideoTextsSchema = z.object({
+  scene: VideoChangeSchema.nullable(),
+  song: VideoChangeSchema.nullable(),
+});
+export type VideoTexts = z.infer<typeof VideoTextsSchema>;
+export const VideoDraftSchema = VideoTextsSchema.extend({ savedAt: z.iso.datetime() });
+export type VideoDraft = z.infer<typeof VideoDraftSchema>;
+
+export const VideoDetailSchema = z.object({
+  video: z.object({
+    id: z.string(),
+    path: z.string(),
+    title: z.string(),
+    /** Studio opens only the first scene of a project. */
+    otherScenes: z.number().int().nonnegative(),
+    /** Mistakes in `project.yml`, such as a song that is not there. */
+    issues: z.array(SongIssueSchema),
+  }),
+  scene: VideoTextSchema,
+  song: VideoTextSchema.nullable(),
+  files: z.array(VideoFileSchema),
+  /** Only the user's own copy, and only what differs from the files. */
+  draft: VideoDraftSchema.nullable(),
+});
+export type VideoDetail = z.infer<typeof VideoDetailSchema>;
+
 export const WorkspaceSchema = z.object({
   root: z.string(),
   decks: z.array(DeckSummarySchema),
   songs: z.array(SongSummarySchema),
+  videos: z.array(VideoSummarySchema),
   library: z.object({
     themes: z.array(KitRefSchema),
     templates: z.array(KitRefSchema),
@@ -286,6 +363,17 @@ export interface SongExport {
   warnings: SongIssue[];
 }
 export const SaveSongResponseSchema = z.object({ hash: z.string() });
+
+// US-87: POST /api/videos, and PUT /api/videos/:id with the scene, the song or both.
+export const CreateVideoRequestSchema = CreateSongRequestSchema;
+export type CreateVideoRequest = CreateSongRequest;
+const VideoChangeRequestSchema = SaveSongRequestSchema.nullable().default(null);
+export const SaveVideoRequestSchema = z
+  .object({ scene: VideoChangeRequestSchema, song: VideoChangeRequestSchema })
+  .refine(({ scene, song }) => scene || song, "Send the scene, the song or both.");
+/** The fingerprints of both files after saving. */
+export const SaveVideoResponseSchema = z.object({ scene: z.string(), song: z.string().nullable() });
+export type SaveVideoResponse = z.infer<typeof SaveVideoResponseSchema>;
 
 // POST /api/decks/:id/duplicate (US-20, D26). The copy goes next to the original.
 export const DuplicateDeckRequestSchema = z.object({

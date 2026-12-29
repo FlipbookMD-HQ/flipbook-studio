@@ -1,0 +1,320 @@
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { parseScore } from "@flipbook-md/score/browser";
+import { ApiRequestError, deleteVideoDraft, getVideo, putVideoDraft, saveVideo } from "../api";
+import { useReadOnly } from "../auth";
+import type { SongIssue, VideoDetail, VideoDraft } from "../../shared/api";
+import { asApiError, EditingActions, explain, type Settle, useEditing } from "../song/editing";
+import { IssueList, Mistakes } from "../song/Mistakes";
+import { Saver, type SaveServer } from "../song/saving";
+import { SongTools } from "../song/SongTools";
+import { Unsaved } from "../song/Unsaved";
+import { ProjectDocument, type ProjectTexts, sameTexts, type Which } from "../video/document";
+import { ScenePanel } from "../video/ScenePanel";
+import {
+  changedFiles,
+  changesOf,
+  type ProjectHashes,
+  type SavedProject,
+  savedOf,
+  withFile,
+} from "../video/versions";
+import { VersionsDialog } from "./ConflictDialog";
+import { ErrorNotice, Shell } from "./Shell";
+import { clock } from "./SongList";
+import { RECHECK_MS } from "./SongScreen";
+
+type ProjectSaver = Saver<ProjectTexts, ProjectHashes>;
+
+export function VideoScreen() {
+  const { id = "" } = useParams();
+  return <OpenVideo key={id} id={id} />;
+}
+
+const isInvalid = (error: Error | null) =>
+  error instanceof ApiRequestError && error.error.code === "SCENE_INVALID";
+/** A mistake that somebody may be fixing in another program right now. */
+const hasProblem = ({ video, scene, song, files }: VideoDetail) =>
+  [video, scene, song].some((part) => part?.issues.length) || files.some(({ problem }) => problem);
+
+/** US-87: a scene and its song, opened together (tech-spec D101). */
+function OpenVideo({ id }: { id: string }) {
+  /** What to do with work that was not saved last time. */
+  const [choice, setChoice] = useState<"mine" | "file" | null>(null);
+  const detail = useQuery({
+    queryKey: ["video", id],
+    queryFn: () => getVideo(id),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    retry: false,
+    refetchInterval: ({ state }) =>
+      (state.data && hasProblem(state.data)) || isInvalid(state.error) ? RECHECK_MS : false,
+  });
+  // Coming back to a video reads it again, in case it changed outside Studio meanwhile.
+  const queryClient = useQueryClient();
+  useEffect(() => () => queryClient.removeQueries({ queryKey: ["video", id] }), [queryClient, id]);
+
+  if (detail.isPending) return <Shell>Loading video…</Shell>;
+  // An open video stays open when it cannot be read for a moment.
+  if (!detail.data) {
+    const error = asApiError(detail.error);
+    const issues = isInvalid(detail.error) ? (error.details?.issues as SongIssue[] | undefined) : undefined;
+    return (
+      <Shell>
+        {issues ? <Mistakes what="video" issues={issues} text="" /> : <ErrorNotice error={error} />}
+        <p>
+          <Link to="/">Back to your workspace</Link>
+        </p>
+      </Shell>
+    );
+  }
+  const { video, draft } = detail.data;
+  if (draft && choice === null) {
+    return (
+      <Shell crumb={video.title}>
+        <UnsavedVideo detail={detail.data} draft={draft} onChoose={setChoice} />
+      </Shell>
+    );
+  }
+  return <VideoEditor detail={detail.data} restored={choice === "mine" ? draft : null} />;
+}
+
+function UnsavedVideo({
+  detail,
+  draft,
+  onChoose,
+}: {
+  detail: VideoDetail;
+  draft: VideoDraft;
+  onChoose: (choice: "mine" | "file") => void;
+}) {
+  const changed = (["scene", "song"] as const).flatMap((name) => {
+    const [mine, disk] = [draft[name], detail[name]];
+    return mine && disk && mine.baseHash !== disk.hash ? [{ name, disk: disk.text, mine: mine.text }] : [];
+  });
+  const problem =
+    draft.song && !detail.song
+      ? "The song of this project is missing. Put it back to restore your work."
+      : draft.song && !parseScore(draft.song.text).score
+        ? "This Studio cannot read your copy. Update Studio before you discard it."
+        : null;
+  return (
+    <Unsaved
+      what="video"
+      savedAt={draft.savedAt}
+      {...{ changed, problem, onChoose }}
+      discard={() => deleteVideoDraft(detail.video.id)}
+    />
+  );
+}
+
+const videoServer = (id: string): SaveServer<ProjectTexts, ProjectHashes> => ({
+  save: async (saved, texts) => ({ hash: await saveVideo(id, changesOf(saved, texts)) }),
+  putCopy: (saved, texts) => putVideoDraft(id, changesOf(saved, texts)),
+  deleteCopy: () => deleteVideoDraft(id),
+  explain,
+});
+
+/**
+ * One or both files changed since they were opened, so nothing was saved. Asks about one file at a
+ * time, and only about the ones that changed.
+ */
+function VideoConflict({ id, doc, saver }: { id: string; doc: ProjectDocument; saver: ProjectSaver }) {
+  const files = useQuery({
+    queryKey: ["video-files", id],
+    queryFn: () => getVideo(id),
+    gcTime: 0,
+    retry: false,
+  });
+  const { texts } = useSyncExternalStore(doc.subscribe, doc.getState);
+  const { saved } = useSyncExternalStore(saver.subscribe, saver.getState);
+  /** Whether the user's own version of a file was chosen, so the save goes on in the end. */
+  const [keep, setKeep] = useState(false);
+  const { data } = files;
+  const disk = data && savedOf(data);
+  const [which, ...more] = disk ? changedFiles(saved, disk) : [];
+  useEffect(() => {
+    // Somebody put the file back, so there is nothing to choose.
+    if (disk && !which) saver.dismiss();
+  }, [disk, which, saver]);
+
+  if (files.error) return <ErrorNotice error={asApiError(files.error)} onDismiss={() => saver.dismiss()} />;
+  if (!data || !disk || !which) return null;
+
+  const decide = (mine: boolean) => {
+    if (!mine) doc.replace({ [which]: disk.text[which] });
+    saver.accept(withFile(saved, disk, which), more.length === 0);
+    if (more.length) return setKeep(keep || mine);
+    if (!mine && !keep) return;
+    saver.edit(doc.getState().texts);
+    saver.save();
+  };
+  return (
+    <VersionsDialog
+      key={which}
+      what={which}
+      disk={disk.text[which]}
+      mine={texts[which] ?? ""}
+      reloadLabel="Use the version on disk"
+      onCancel={() => saver.dismiss()}
+      reloadProblem={
+        data[which]?.issues.length
+          ? "The version on disk has a mistake, so Studio cannot open it."
+          : undefined
+      }
+      onReload={() => decide(false)}
+      onOverwrite={() => decide(true)}
+    />
+  );
+}
+
+/** How the editor starts: from the files, or from restored work that is not saved yet. */
+function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: VideoDraft | null }) {
+  const readOnly = useReadOnly();
+  const { video } = detail;
+  const [params, setParams] = useSearchParams();
+  // The files that this page works on. If the project names others later, the video must be opened again.
+  const [{ names, opened }] = useState(() => ({
+    names: { scene: detail.scene.file, song: detail.song?.file ?? null },
+    opened: savedOf(detail),
+  }));
+  const [doc] = useState(() => {
+    const { scene, song } = opened.text;
+    const texts = { scene: restored?.scene?.text ?? scene, song: restored?.song?.text ?? song };
+    return new ProjectDocument({ texts, names, files: detail.files });
+  });
+  const [saver] = useState(() => {
+    const { texts } = doc.getState();
+    return new Saver(videoServer(video.id), opened, { text: texts, copied: restored && texts }, sameTexts);
+  });
+  const state = useSyncExternalStore(doc.subscribe, doc.getState);
+  const { texts, scene, score, songIssues, tried, canUndo, canRedo } = state;
+  const saving = useSyncExternalStore(saver.subscribe, saver.getState);
+  const { saved, away, conflict, error } = saving;
+  const dirty = !saver.isSaved(texts);
+  const settleRef = useRef<Settle | null>(null);
+
+  const shown: Which = params.get("show") === "song" && texts.song !== null ? "song" : "scene";
+  const show = useCallback(
+    (which: Which) => setParams(which === "song" ? { show: "song" } : {}, { replace: true }),
+    [setParams],
+  );
+  /** A change that comes back is shown, also when it is on the other side. */
+  const step = (which: Which[]) => {
+    if (which.length && !which.includes(shown)) show(which[0]!);
+  };
+  const undo = () => step(doc.undo());
+  const redo = () => step(doc.redo());
+  const latest = useCallback(() => doc.getState().texts, [doc]);
+  useEditing({ text: texts, latest, saver, settleRef, readOnly, undo, redo });
+  const [exporting, setExporting] = useState(false);
+
+  useEffect(() => {
+    doc.setFiles(detail.files);
+    if (detail.scene.file !== names.scene || (detail.song?.file ?? null) !== names.song) return;
+    // A file with a mistake was fixed, or changed, in another program. It could not be edited here.
+    const disk = savedOf(detail);
+    const { saved } = saver.getState();
+    for (const which of changedFiles(saved, disk)) {
+      const { texts, scene, score } = doc.getState();
+      const broken = which === "scene" ? !scene.scene : !score;
+      if (!broken || texts[which] !== saved.text[which]) continue;
+      const next: SavedProject = withFile(saver.getState().saved, disk, which);
+      doc.reload({ [which]: disk.text[which] });
+      saver.accept(next);
+    }
+  }, [doc, saver, names, detail]);
+
+  const other = detail.scene.file !== names.scene || (detail.song?.file ?? null) !== names.song;
+  const wrong = { scene: scene.issues.length > 0, song: songIssues.length > 0 };
+  const seconds = scene.scene?.duration ?? score?.duration;
+  return (
+    <Shell
+      crumb={video.title}
+      dirty={dirty}
+      actions={
+        <EditingActions
+          {...{ state: saving, dirty, readOnly, canUndo, canRedo }}
+          onUndo={undo}
+          onRedo={redo}
+          onSave={() => saver.save()}
+        >
+          {shown === "song" && score ? (
+            <button type="button" onClick={() => settleRef.current?.(() => setExporting(true))}>
+              Export song
+            </button>
+          ) : null}
+        </EditingActions>
+      }
+    >
+      <h1>{video.title}</h1>
+      <p className="muted">
+        {seconds ? `${clock(seconds)} · ` : ""}
+        {video.path}/{names[shown]}
+      </p>
+      {error ? <ErrorNotice error={error} onDismiss={() => saver.dismiss()} /> : null}
+      {conflict ? <VideoConflict id={video.id} doc={doc} saver={saver} /> : null}
+      {other ? (
+        <p className="field-error" role="alert">
+          The project now names other files. Save your work, then open this video again.
+        </p>
+      ) : null}
+      {video.issues.length ? (
+        <section className="song-broken" data-testid="project-problems">
+          <h2>The project has a problem</h2>
+          <IssueList issues={video.issues} />
+        </section>
+      ) : null}
+      {video.otherScenes ? (
+        <p className="muted" data-testid="other-scenes">
+          This is the first scene of the project. {video.otherScenes}{" "}
+          {video.otherScenes === 1 ? "other scene is" : "other scenes are"} not shown.
+        </p>
+      ) : null}
+      {texts.song === null ? null : (
+        <div className="mode-tabs" role="group" aria-label="What to work on">
+          {(["scene", "song"] as const).map((which) => (
+            <button key={which} type="button" aria-pressed={shown === which} onClick={() => show(which)}>
+              {which === "scene" ? "Scene" : "Song"}
+              {wrong[which] ? <span className="tag danger">Mistake</span> : null}
+            </button>
+          ))}
+        </div>
+      )}
+      {shown === "scene" ? (
+        scene.scene ? (
+          <ScenePanel
+            {...{ doc, readOnly }}
+            text={texts.scene}
+            scene={scene.scene}
+            files={detail.files}
+            hasSong={texts.song !== null}
+          />
+        ) : texts.scene === saved.text.scene && detail.scene.issues.length ? (
+          <Mistakes what="scene" issues={scene.issues} text={texts.scene} />
+        ) : (
+          <section className="song-broken" data-testid="scene-misfit">
+            <h2>The scene does not fit the song any more</h2>
+            <p className="muted">
+              It follows something that you changed in the song. Undo that change, or change the scene file.
+            </p>
+            <IssueList issues={scene.issues} lines={texts.scene.split(/\r?\n/)} />
+          </section>
+        )
+      ) : score ? (
+        <SongTools
+          {...{ id: video.id, doc: doc.song, text: texts.song!, score, tried, readOnly, settleRef }}
+          exporting={
+            exporting
+              ? { ...saver.exportSource(texts, (hash) => hash.song!), hash: saved.hash.song!, dirty, away }
+              : null
+          }
+          onExported={() => setExporting(false)}
+        />
+      ) : (
+        <Mistakes what="song" issues={songIssues} text={texts.song!} />
+      )}
+    </Shell>
+  );
+}

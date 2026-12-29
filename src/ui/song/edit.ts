@@ -24,6 +24,8 @@ const ORDERS: readonly (readonly string[])[] = [
   ["id", "sound", "gain", "pan", "mute", "seed", "seedName", "from", "to", "blocks", "rhythm", "melody"],
   ["kind", "partials", "ratio", "index", "modes", "decay", "filter", "cutoff", "q", "pitch", "envelope"],
   ["attack", "decay", "sustain", "release"],
+  // US-87: scenes.
+  ["version", "duration", "fps", "timing", "background", "nodes", "animations", "framing"],
 ];
 
 /** Text that YAML would read as something else than text. */
@@ -49,11 +51,11 @@ const apply = (text: string, { from, to, text: next }: Edit) => text.slice(0, fr
 
 const read = (text: string): Document => {
   const doc = parseDocument(text);
-  if (doc.errors.length) throw new Error("A song with a mistake cannot be edited.");
+  if (doc.errors.length) throw new Error("A file with a mistake cannot be edited.");
   return doc;
 };
 const rangeOf = (node: Node): [number, number] => {
-  if (!node.range) throw new Error("The song has no text to edit.");
+  if (!node.range) throw new Error("The file has no text to edit.");
   return [node.range[0], node.range[1]];
 };
 
@@ -151,7 +153,7 @@ export function setInSong(text: string, path: SongPath, value: SongValue): strin
   } else if (isMap(parent) && typeof key === "string") {
     edit = insertion(own, parent, key, value);
   } else {
-    throw new Error(`There is no place for ${path.join(".")} in this song.`);
+    throw new Error(`There is no place for ${path.join(".")} in this file.`);
   }
   return proven(text, apply(own, edit), path, (holder) => (holder[key] = value));
 }
@@ -167,7 +169,7 @@ export function removeFromSong(text: string, path: SongPath): string {
   const key = path.at(-1)!;
   const pairs = isMap(map) ? (map.items as Pair[]) : [];
   const index = pairs.findIndex((pair) => keyOf(pair) === key);
-  if (!isMap(map) || index < 0) throw new Error(`There is no ${path.join(".")} in this song.`);
+  if (!isMap(map) || index < 0) throw new Error(`There is no ${path.join(".")} in this file.`);
   const startOf = (pair: Pair) => rangeOf(pair.key as Node)[0];
   const [before, pair, after] = [pairs[index - 1], pairs[index]!, pairs[index + 1]];
   let [from, to] = [startOf(pair), endOf(pair)];
@@ -203,7 +205,7 @@ export function renameInSong(text: string, path: SongPath, name: string): string
   const map = read(own).getIn(path.slice(0, -1), true);
   const key = String(path.at(-1));
   const pair = isMap(map) ? (map.items as Pair[]).find((pair) => keyOf(pair) === key) : undefined;
-  if (!pair) throw new Error(`There is no ${path.join(".")} in this song.`);
+  if (!pair) throw new Error(`There is no ${path.join(".")} in this file.`);
   const [from, to] = rangeOf(pair.key as Node);
   return proven(text, apply(own, { from, to, text: inline(name) }), path, (holder) => {
     holder[name] = holder[key]!;
@@ -215,7 +217,7 @@ export function renameInSong(text: string, path: SongPath, name: string): string
 function listAt(text: string, path: SongPath): { items: Node[]; dashes: number[] | null } {
   const doc = parseDocument(text, { keepSourceTokens: true });
   const list = doc.getIn(path, true);
-  if (doc.errors.length || !isSeq(list)) throw new Error(`There is no list ${path.join(".")} in this song.`);
+  if (doc.errors.length || !isSeq(list)) throw new Error(`There is no list ${path.join(".")} in this file.`);
   const items = list.items as Node[];
   if (list.flow || list.srcToken?.type !== "block-seq") return { items, dashes: null };
   const dashes = list.srcToken.items.flatMap(({ start }) =>
@@ -247,7 +249,7 @@ export function copyInSong(text: string, path: SongPath): string {
   const own = unshare(text, list, false);
   const { items } = listAt(own, list);
   const item = items[index];
-  if (!item) throw new Error(`There is no ${path.join(".")} in this song.`);
+  if (!item) throw new Error(`There is no ${path.join(".")} in this file.`);
   let shares = false;
   visit(item, {
     Node(_, node) {
@@ -271,7 +273,7 @@ export function insertInSong(
   const own = unshare(text, list, false);
   const { items, dashes } = listAt(own, list);
   const before = items[index - 1];
-  if (!before) throw new Error(`There is no place for ${path.join(".")} in this song.`);
+  if (!before) throw new Error(`There is no place for ${path.join(".")} in this file.`);
   let at = contentEnd(before);
   let added = `, ${written}`;
   if (dashes) {
@@ -295,7 +297,7 @@ export function removeItemFromSong(text: string, path: SongPath): string {
   const own = unshare(text, path);
   const { items, dashes } = listAt(own, list);
   const item = items[index];
-  if (!item || items.length < 2) throw new Error(`${path.join(".")} cannot be removed from this song.`);
+  if (!item || items.length < 2) throw new Error(`${path.join(".")} cannot be removed from this file.`);
   let [from, to] = [rangeOf(item)[0], contentEnd(item)];
   if (dashes) {
     from = lineStart(own, dashes[index]!);

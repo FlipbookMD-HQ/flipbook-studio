@@ -47,7 +47,7 @@ export function VersionsDialog({
   onReload,
   onCancel,
 }: {
-  what: "slide" | "song";
+  what: "slide" | "song" | "scene";
   /** Null when it is no longer on disk, or not read yet. */
   disk: string | null;
   mine: string;

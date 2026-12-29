@@ -1,8 +1,8 @@
 import { parseScore, type Score } from "@flipbook-md/score/browser";
 import { removeFromSong, setInSong, type SongPath, type SongValue } from "./edit";
+import { History } from "./history";
 
-/** Steps that can be undone. A song is a few kilobytes of text, so they are kept whole. */
-const MOST_STEPS = 200;
+type Tried = ReadonlyMap<string, readonly number[]>;
 
 export interface SongState {
   /** Always a song without mistakes. */
@@ -11,11 +11,11 @@ export interface SongState {
   canUndo: boolean;
   canRedo: boolean;
   /** Every seed that each part had since the song was opened, the newest first. */
-  tried: ReadonlyMap<string, readonly number[]>;
+  tried: Tried;
 }
 
 /** US-81: a seed that was tried stays within reach, also after Undo and other changes. */
-function addSeeds(tried: SongState["tried"], { parts, seed }: Score): SongState["tried"] {
+export function addSeeds(tried: Tried, { parts, seed }: Score): Tried {
   const missing = parts.filter((part) => !tried.get(part.id)?.includes(part.seed ?? seed));
   if (!missing.length) return tried;
   const next = new Map(tried);
@@ -24,7 +24,7 @@ function addSeeds(tried: SongState["tried"], { parts, seed }: Score): SongState[
 }
 
 /** US-65: a part keeps its list of seeds when it gets another name. */
-function renamed(tried: SongState["tried"], before: Score, after: Score): SongState["tried"] {
+export function renamed(tried: Tried, before: Score, after: Score): Tried {
   if (before.parts.length !== after.parts.length) return tried;
   const next = new Map(tried);
   for (const [i, { id }] of after.parts.entries()) {
@@ -34,48 +34,52 @@ function renamed(tried: SongState["tried"], before: Score, after: Score): SongSt
   return next;
 }
 
+/** What the song tools do to a song, whether it is open by itself or as a part of a video. */
+export abstract class SongEdits {
+  /** The song now. During a drag it may be newer than what the page shows. */
+  abstract readonly score: Score;
+
+  /**
+   * Makes changes to the text as one step. Returns why it cannot, or null. All changes with the same
+   * `drag` are one step: give every new drag of a control its own name.
+   */
+  abstract edit(change: (text: string, score: Score) => string, drag?: string | null): string | null;
+
+  /** Changes one value. */
+  set(path: SongPath, value: SongValue, drag: string | null = null): string | null {
+    return this.edit((text) => setInSong(text, path, value), drag);
+  }
+  /** Removes a field, so its default counts again. */
+  remove(path: SongPath): string | null {
+    return this.edit((text) => removeFromSong(text, path));
+  }
+}
+
 /** US-62: the open song, with every earlier text to go back to. */
-export class SongDocument {
-  #undo: string[] = [];
-  #redo: string[] = [];
-  /** The drag that made the last step, so its next change replaces it. */
-  #drag: string | null = null;
+export class SongDocument extends SongEdits {
+  #history = new History<string>();
   #state: SongState;
   #listeners = new Set<() => void>();
 
   constructor(text: string) {
+    super();
     const { score } = parseScore(text);
     if (!score) throw new Error("A song with a mistake cannot be edited.");
     this.#state = { text, score, canUndo: false, canRedo: false, tried: addSeeds(new Map(), score) };
   }
 
+  get score() {
+    return this.#state.score;
+  }
   readonly getState = (): SongState => this.#state;
   readonly subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   };
 
-  /**
-   * Changes one value, or returns why it cannot. All changes with the same `drag` are one step:
-   * give every new drag of a control its own name.
-   */
-  set(path: SongPath, value: SongValue, drag: string | null = null): string | null {
-    return this.#edit(() => setInSong(this.#state.text, path, value), drag);
-  }
-
-  /** Removes a field, so its default counts again. Returns why it cannot, or null. */
-  remove(path: SongPath): string | null {
-    return this.#edit(() => removeFromSong(this.#state.text, path), null);
-  }
-
-  /** Makes several changes to the text as one step. Returns why it cannot, or null. */
   edit(change: (text: string, score: Score) => string, drag: string | null = null): string | null {
-    return this.#edit(() => change(this.#state.text, this.#state.score), drag);
-  }
-
-  #edit(next: () => string, drag: string | null): string | null {
     try {
-      return this.replace(next(), drag);
+      return this.replace(change(this.#state.text, this.#state.score), drag);
     } catch (error) {
       return (error as Error).message;
     }
@@ -86,37 +90,31 @@ export class SongDocument {
     if (text === this.#state.text) return null;
     const { score, issues } = parseScore(text);
     if (!score) return issues[0]!.hint;
-    if (drag === null || drag !== this.#drag) {
-      this.#undo.push(this.#state.text);
-      if (this.#undo.length > MOST_STEPS) this.#undo.shift();
-    }
-    this.#drag = drag;
-    this.#redo = [];
+    this.#history.add(this.#state.text, drag);
     this.#show(text, score);
     return null;
   }
 
   undo() {
-    this.#step(this.#undo, this.#redo);
+    this.#history.undo(this.#swap);
+    this.#show();
   }
   redo() {
-    this.#step(this.#redo, this.#undo);
+    this.#history.redo(this.#swap);
+    this.#show();
   }
-
-  #step(from: string[], to: string[]) {
-    const text = from.pop();
-    if (text === undefined) return;
-    to.push(this.#state.text);
-    this.#drag = null;
+  #swap = (text: string): string => {
+    const before = this.#state.text;
     this.#show(text, parseScore(text).score!);
-  }
+    return before;
+  };
 
-  #show(text: string, score: Score) {
+  #show(text = this.#state.text, score = this.#state.score) {
     this.#state = {
       text,
       score,
-      canUndo: this.#undo.length > 0,
-      canRedo: this.#redo.length > 0,
+      canUndo: this.#history.canUndo,
+      canRedo: this.#history.canRedo,
       tried: addSeeds(renamed(this.#state.tried, this.#state.score, score), score),
     };
     for (const listener of this.#listeners) listener();

@@ -174,12 +174,16 @@ test("an open Motion preview plays the new music without a restart", async ({ pa
       return (await played()).at(-1)!;
     };
     const heard = [await play(1)];
-    await open(page, "My video");
+    // US-87: the song of a video is opened with its scene.
+    await page.goto(studio.url);
+    await page.getByRole("link", { name: "My video" }).click();
+    await button(page, "Song").click();
+    await expect(page.getByLabel("Position")).toBeEnabled({ timeout: 20_000 });
     for (const seed of ["21", "22"]) {
       const revision = (await main.getAttribute("data-revision"))!;
       await page.bringToFront();
       await type(page, "Seed", seed);
-      await button(page, "Export").click();
+      await button(page, "Export song").click();
       await press(page, "Save and export");
       await expect(state(page)).toContainText("The song is exported.");
       await press(page, "Close");

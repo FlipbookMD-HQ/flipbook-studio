@@ -27,6 +27,7 @@ function renderWithWorkspace(
 const emptyWorkspace: Workspace = {
   root: "/tmp/ws",
   songs: [],
+  videos: [],
   decks: [],
   library: {
     themes: [],
