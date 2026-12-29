@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { parse } from "yaml";
+import { dragWithKeys } from "./support/keyboard-drag";
 
 const STUDIO = "http://127.0.0.1:4397/";
 const WORKSPACE = path.resolve(".e2e-blueprints");
@@ -114,11 +115,7 @@ test("renaming a type updates the pages that use it, and pages reorder by keyboa
   await point.getByLabel("Type name").press("Enter");
   await expect(page.getByLabel("Step 2 type")).toHaveValue("idea");
   await page.getByRole("button", { name: "Move page step 3", exact: true }).focus();
-  // dnd-kit measures the list between steps, so give each key a moment.
-  for (const key of ["Space", "ArrowUp", "Space"]) {
-    await page.keyboard.press(key);
-    await page.waitForTimeout(150);
-  }
+  await dragWithKeys(page, ["ArrowUp"]);
   await expect(page.getByLabel("Step 2 type")).toHaveValue("conclusion");
   await expect(page.getByLabel("Step 3 type")).toHaveValue("idea");
 });
