@@ -984,12 +984,19 @@ export function createApp(options: AppOptions) {
     await songDrafts.remove(await draftKey(options.workspace, id, actorKey(c))).catch(() => {});
     return c.json({ hash });
   });
-  // US-73: closing the request cancels the export.
+  // US-82: a job, because a long song takes a while. Closing the page does not stop it.
   api.post("/songs/:id/export", requireEditor, async (c) => {
     const id = c.req.param("id")!;
     await requireDeckAccess(c, id);
     const { hash } = ExportSongRequestSchema.parse(await jsonBody(c));
-    return c.json(await songExports.start(options.workspace, id, hash, c.req.raw.signal));
+    const job = await songExports.start(options.workspace, id, hash, jobs);
+    return c.json({ jobId: job.id }, 202);
+  });
+  /** The export that is running or was the last one, to connect to it again. */
+  api.get("/songs/:id/export", async (c) => {
+    const id = c.req.param("id");
+    await requireDeckAccess(c, id);
+    return c.json({ job: jobs.latest(id, "song") });
   });
   // US-62: the recovery copy.
   api.put("/songs/:id/draft", requireEditor, async (c) => {
@@ -1383,9 +1390,16 @@ export function createApp(options: AppOptions) {
     const job = await startExport(options.workspace, c.req.param("id"), request, jobs, services);
     return c.json({ jobId: job.id }, 202);
   });
-  api.get("/jobs/:jobId/events", (c) => {
+  /** Knowing a job's ID is not enough: it belongs to a deck or song that the user must have. */
+  const requireJob = async (c: Context<Env>, id: string) => {
+    const job = jobs.get(id);
+    if (!job) throw new StudioError(404, "JOB_NOT_FOUND", "No export with that ID.");
+    await requireDeckAccess(c, job.deckId);
+    return job;
+  };
+  api.get("/jobs/:jobId/events", async (c) => {
     const id = c.req.param("jobId");
-    if (!jobs.get(id)) throw new StudioError(404, "JOB_NOT_FOUND", "No export with that ID.");
+    await requireJob(c, id);
     // Replays the current state, then streams until the job ends. Closing the stream never stops the job.
     return streamSSE(c, async (stream) => {
       const queue: JobEvent[] = [];
@@ -1415,10 +1429,11 @@ export function createApp(options: AppOptions) {
       }
     });
   });
-  api.delete("/jobs/:jobId", (c) => {
-    const job = jobs.cancel(c.req.param("jobId"));
-    if (!job) throw new StudioError(404, "JOB_NOT_FOUND", "No export with that ID.");
-    return c.json({ job });
+  api.delete("/jobs/:jobId", async (c) => {
+    const { id, format } = await requireJob(c, c.req.param("jobId"));
+    // Whoever may not start an export may not stop one either.
+    if (format === "song") await requireEditor(c, async () => {});
+    return c.json({ job: jobs.cancel(id) });
   });
   // Last: anything else under /api.
   api.all("*", () => {

@@ -1,10 +1,11 @@
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import type { Issue, Score } from "@flipbook-md/score";
-import type { SongExport } from "../shared/api.js";
+import type { ExportJob, SongExport } from "../shared/api.js";
 import { StudioError } from "./errors.js";
+import type { JobHooks, JobRegistry } from "./jobs.js";
 import { resolveOutputDir } from "./paths.js";
-import type { ExportAnswer, ExportWork } from "./song-export.worker.js";
+import type { ExportAnswer, ExportProgress, ExportWork } from "./song-export.worker.js";
 import { invalidSong, readSong } from "./songs.js";
 
 // US-73: writes a song's audio, notes and timing map, the same files as the CLI.
@@ -23,7 +24,12 @@ const cancelled = () => new StudioError(409, "CANCELLED", "The export was cancel
  * Makes and writes the files in another thread. A cancelled export stops at once while the music
  * is made. While files are written, the thread itself puts everything back first.
  */
-function run(worker: URL, score: Score, dir: string, signal: AbortSignal): Promise<ExportAnswer> {
+function run(
+  worker: URL,
+  score: Score,
+  dir: string,
+  { signal, onProgress }: JobHooks,
+): Promise<ExportAnswer> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(cancelled());
     const step = new Int32Array(new SharedArrayBuffer(4));
@@ -36,7 +42,10 @@ function run(worker: URL, score: Score, dir: string, signal: AbortSignal): Promi
       else thread.postMessage("cancel");
     };
     signal.addEventListener("abort", cancel, { once: true });
-    thread.once("message", (message: ExportAnswer) => (answer = message));
+    thread.on("message", (message: ExportAnswer | ExportProgress) => {
+      if ("done" in message) onProgress(message);
+      else answer = message;
+    });
     thread.once("error", (error: Error) => (failure = error));
     // Only now is it certain that the thread writes nothing more.
     thread.once("exit", () => {
@@ -57,8 +66,11 @@ export class SongExports {
     private readonly worker = WORKER,
   ) {}
 
-  /** POST /api/songs/:id/export. Exports the version with this fingerprint, and no other. */
-  async start(root: string, id: string, hash: string, signal: AbortSignal): Promise<SongExport> {
+  /**
+   * POST /api/songs/:id/export. Exports the version with this fingerprint, and no other. The job goes
+   * on when the page is closed.
+   */
+  async start(root: string, id: string, hash: string, jobs: JobRegistry): Promise<ExportJob> {
     const song = await readSong(root, id);
     const { file } = song;
     if (song.hash !== hash) {
@@ -76,8 +88,27 @@ export class SongExports {
     if (this.#running.has(dir)) {
       throw new StudioError(409, "JOB_RUNNING", "This song is already being exported.", { path: file });
     }
+    const { score } = song;
+    return jobs.start(
+      { deckId: id, preset: "song", format: "song", outputDir: shown },
+      score.parts.length,
+      async (hooks) => {
+        try {
+          return { outputDir: shown, ...(await this.#export(score, dir, shown, hooks)) };
+        } catch (error) {
+          if (!hooks.signal.aborted) throw error;
+          return { outputDir: shown, files: [], cancelled: true };
+        }
+      },
+      // `#export` explains every failure.
+      (error) => (error as StudioError).toJSON(),
+    );
+  }
+
+  async #export(score: Score, dir: string, shown: string, hooks: JobHooks): Promise<SongExport> {
     const stop = new AbortController();
-    const work = run(this.worker, song.score, dir, AbortSignal.any([signal, stop.signal]));
+    const signal = AbortSignal.any([hooks.signal, stop.signal]);
+    const work = run(this.worker, score, dir, { ...hooks, signal });
     const done = work.then(
       () => void this.#running.delete(dir),
       () => void this.#running.delete(dir),

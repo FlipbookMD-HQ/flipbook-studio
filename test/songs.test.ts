@@ -341,7 +341,7 @@ describe("songs in team mode", () => {
     const version = { hash: sha(SONG) };
     expect((await viewer("POST", `${song}/export`, version)).status).toBe(403);
     const member = await as("member");
-    expect((await member("POST", `${song}/export`, version)).status).toBe(200);
+    expect((await member("POST", `${song}/export`, version)).status).toBe(202);
     expect((await member("POST", `${both}/export`, version)).status).toBe(403);
     const draft = async (who: typeof viewer) =>
       ((await who("GET", song)).body as unknown as SongDetail).draft;

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { ApiError, ExportJob, JobEvent } from "../shared/api.js";
+import type { ApiError, ExportJob, JobEvent, SongIssue } from "../shared/api.js";
 
 export interface JobHooks {
   onProgress: (progress: { done: number; total: number }) => void;
@@ -7,7 +7,17 @@ export interface JobHooks {
 }
 
 /** What a job's work resolves to: the files written, or a cancellation. */
-export type JobOutcome = { outputDir: string; files: string[]; cancelled?: boolean };
+export type JobOutcome = {
+  outputDir: string;
+  files: string[];
+  cancelled?: boolean;
+  warnings?: SongIssue[];
+};
+
+/** A folder that is both a deck and a song can export each of them at the same time. */
+type Kind = "deck" | "song";
+const isOf = (job: ExportJob, id: string, kind: Kind) =>
+  job.deckId === id && (job.format === "song") === (kind === "song");
 
 interface Entry {
   job: ExportJob;
@@ -16,23 +26,22 @@ interface Entry {
 }
 
 /**
- * Export jobs in memory (lost on restart). One running job per deck. Listeners get every event;
+ * Export jobs in memory (lost on restart). One running job per deck or song. Listeners get every event;
  * a new listener first gets the current state, so reconnecting replays it.
  */
 export class JobRegistry {
   private readonly jobs = new Map<string, Entry>();
 
-  running(deckId: string): ExportJob | null {
-    for (const { job } of this.jobs.values())
-      if (job.deckId === deckId && job.state === "running") return job;
+  running(id: string, kind: Kind = "deck"): ExportJob | null {
+    for (const { job } of this.jobs.values()) if (isOf(job, id, kind) && job.state === "running") return job;
     return null;
   }
 
-  /** The deck's running job, or else its most recent one. */
-  latest(deckId: string): ExportJob | null {
+  /** The running job of a deck or song, or else its most recent one. */
+  latest(id: string, kind: Kind = "deck"): ExportJob | null {
     let found: ExportJob | null = null;
-    for (const { job } of this.jobs.values()) if (job.deckId === deckId) found = job;
-    return this.running(deckId) ?? found;
+    for (const { job } of this.jobs.values()) if (isOf(job, id, kind)) found = job;
+    return this.running(id, kind) ?? found;
   }
 
   get(id: string): ExportJob | null {
@@ -66,6 +75,7 @@ export class JobRegistry {
       (outcome) => {
         job.outputDir = outcome.outputDir;
         job.files = outcome.files;
+        if (outcome.warnings) job.warnings = outcome.warnings;
         job.state = outcome.cancelled ? "cancelled" : "done";
         emit(this.finalEvent(job)!);
       },
@@ -79,7 +89,10 @@ export class JobRegistry {
   }
 
   private finalEvent(job: ExportJob): JobEvent | null {
-    if (job.state === "done") return { type: "done", outputDir: job.outputDir!, files: job.files };
+    if (job.state === "done") {
+      const { files, warnings } = job;
+      return { type: "done", outputDir: job.outputDir!, files, ...(warnings ? { warnings } : {}) };
+    }
     if (job.state === "cancelled") return { type: "cancelled", outputDir: job.outputDir!, files: job.files };
     if (job.state === "failed") return { type: "failed", error: job.error! };
     return null;

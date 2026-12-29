@@ -1,6 +1,6 @@
 version: 1
 seed: 1
-duration: 90
+duration: 900
 scale: { root: A2, mode: minor }
 parts:
   - id: a

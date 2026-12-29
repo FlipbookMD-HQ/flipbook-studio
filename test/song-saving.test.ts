@@ -76,7 +76,7 @@ describe("the song document", () => {
 
   it("makes no step out of a mistake or of nothing", () => {
     const doc = new SongDocument(SONG);
-    expect(doc.set(["duration"], 99)).toContain("60");
+    expect(doc.set(["duration"], 999)).toContain("300");
     expect(doc.set(["parts", 9, "gain"], 1)).toContain("no place");
     expect(doc.set(["seed"], 7)).toBeNull();
     expect(doc.getState()).toMatchObject({ text: SONG, canUndo: false });

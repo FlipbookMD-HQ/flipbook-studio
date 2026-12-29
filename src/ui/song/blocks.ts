@@ -29,6 +29,11 @@ export function guessEnd({ tempo, duration }: Score): number {
 
 export const blocksOf = ({ from, to, blocks }: Part): Block[] => blocks ?? [{ from, to: to ?? null }];
 
+/** How many blocks reach past the end of the song, or start after it. */
+export const blocksPast = (parts: readonly Part[], endBeat: number): number =>
+  parts.flatMap(blocksOf).filter(({ from, to }) => from > endBeat - 1e-6 || (to ?? 0) > endBeat + 1e-6)
+    .length;
+
 /** How far a block can go without touching another one. */
 function room(blocks: Block[], index: number, last: number): { from: number; to: number } {
   const block = blocks[index]!;

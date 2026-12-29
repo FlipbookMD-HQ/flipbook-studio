@@ -17,7 +17,9 @@ function band(change: (part: Score["parts"][number]) => object = () => ({})): Sc
   const score = engine.parse(BAND.replace("duration: 16", "duration: 2")).score!;
   return { ...score, parts: score.parts.map((part) => ({ ...part, ...change(part) })) };
 }
-const samples = new Map(band().parts.map(({ id }) => [id, engine.renderPart(band(), id)]));
+const samples = new Map(
+  band().parts.map(({ id }) => [id, engine.renderSection(band(), id, 0, 300 * 48_000).samples]),
+);
 const alone = new Map(
   [...samples].map(([id, own]) => [id, own.reduce((m, v) => Math.max(m, Math.abs(v)), 0)]),
 );
