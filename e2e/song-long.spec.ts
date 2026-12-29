@@ -77,6 +77,8 @@ const view = (page: Page) => page.getByRole("group", { name: "Tracks" });
 const left = (page: Page) => view(page).evaluate((element) => element.scrollLeft);
 
 test("plays, jumps and changes without ever waiting for the whole song", async ({ page }) => {
+  // Measuring takes about 15 seconds here, and several times that on GitHub.
+  test.setTimeout(150_000);
   await open(page);
   await button(page, "Play").click();
   await expect.poll(() => position(page)).toBeGreaterThan(0.5);
@@ -87,7 +89,9 @@ test("plays, jumps and changes without ever waiting for the whole song", async (
   await expect.poll(() => position(page)).toBeGreaterThan(before + 0.5);
   expect(await position(page)).toBeLessThan(230);
   // The level of the whole song is known soon after.
-  await expect(page.getByTestId("song-level")).toContainText("The loudest moment is at", { timeout: 40_000 });
+  await expect(page.getByTestId("song-level")).toContainText("The loudest moment is at", {
+    timeout: 100_000,
+  });
   await jump(page, 299);
   await expect(button(page, "Play")).toBeVisible();
   expect(await position(page)).toBe(0);

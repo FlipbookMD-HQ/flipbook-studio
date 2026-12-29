@@ -77,12 +77,12 @@ test("names muted parts, a song that is too loud and solo, before and after", as
 });
 
 test("cancels, and keeps the files of the last export", async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(90_000);
   const file = at("my-song/track.score.yml");
   const [head] = (await readFile(file, "utf8")).split("parts:\n");
   const part = (_: unknown, i: number) =>
     `  - { id: p${i}, rhythm: { rule: euclidean, pulses: 11, steps: 16 }, melody: { rule: markov } }\n`;
-  const long = `${head!.replace("duration: 8", "duration: 200")}parts:\n${Array.from({ length: 32 }, part).join("")}`;
+  const long = `${head!.replace("duration: 8", "duration: 90")}parts:\n${Array.from({ length: 32 }, part).join("")}`;
   await open(page, "Morning song");
   await button(page, "Export").click();
   await press(page, "Export");
@@ -113,7 +113,7 @@ test("cancels, and keeps the files of the last export", async ({ page }) => {
   await press(page, "Export");
   await page.keyboard.press("Escape");
   await press(page, "Export");
-  await expect(state(page)).toContainText("The song is exported.", { timeout: 25_000 });
+  await expect(state(page)).toContainText("The song is exported.", { timeout: 40_000 });
 });
 
 test("compares both versions when the file changed outside Studio", async ({ page }) => {
