@@ -13,6 +13,9 @@ import {
   AuthMePatchRequestSchema,
   AuthSetupRequestSchema,
   CreateDeckRequestSchema,
+  CreateSongRequestSchema,
+  ExportSongRequestSchema,
+  SaveSongRequestSchema,
   CreateTeamUserRequestSchema,
   CSRF_HEADER,
   DeckAccessRuleSchema,
@@ -114,6 +117,9 @@ import {
 import { resolveInside } from "./paths.js";
 import { CoverPreviewCache, renderCoverPreview } from "./cover-preview.js";
 import { scanWorkspace } from "./workspace.js";
+import { SongDraftStore } from "./song-drafts.js";
+import { SongExports } from "./song-exports.js";
+import { checkSize, createWorkspaceSong, draftKey, findSong, saveSong, songDetail } from "./songs.js";
 import { importSource } from "./import.js";
 import { SourceStore } from "./sources.js";
 import { ProposalStore, applyProposal } from "./ai/proposals.js";
@@ -145,6 +151,10 @@ const SOURCE_SWEEP_MS = 5 * 60 * 1000;
 export const UI_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; " +
   "font-src 'self' data: https: http:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+/** US-80 (D83): only the sound worker may run WebAssembly, and it can load nothing from other sites. */
+export const SOUND_WORKER_CSP =
+  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
+const SOUND_WORKER = /^\/assets\/sound\.worker-[\w-]+\.js$/;
 export const FILE_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox";
 export const COVER_PREVIEW_CSP =
@@ -155,6 +165,7 @@ export const VERSION_PREVIEW_CSP = `${UI_CSP}; sandbox`;
 
 const STATIC_TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
+  ".wasm": "application/wasm",
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
@@ -196,6 +207,10 @@ export interface AppOptions {
   authStore?: AuthStore;
   /** US-22: test seam for login rate limiting. */
   rateLimiter?: LoginRateLimiter;
+  /** US-62: recovery copies of songs (default: in the OS config folder). */
+  songDrafts?: SongDraftStore;
+  /** US-73: test seam for exporting songs. */
+  songExports?: SongExports;
 }
 
 export type Env = {
@@ -266,6 +281,9 @@ export function createApp(options: AppOptions) {
   const sweep = setInterval(() => void sources.sweep(options.workspace).catch(() => {}), SOURCE_SWEEP_MS);
   sweep.unref();
   const chats = new ChatSessionStore();
+  const songDrafts = options.songDrafts ?? new SongDraftStore(path.join(configDir(), "song-drafts"));
+  const songExports = options.songExports ?? new SongExports(log);
+  void songDrafts.sweep().catch(() => {});
   const journal = new DeckJournal();
   const kitJournal = new KitJournal();
   // US-23: version history. Git is checked once, at startup.
@@ -645,6 +663,7 @@ export function createApp(options: AppOptions) {
       const store = await authStorePromise!;
       const user = c.get("authUser")!;
       workspace.decks = workspace.decks.filter((d) => store.canAccessDeck(user, d.id));
+      workspace.songs = workspace.songs.filter((s) => store.canAccessDeck(user, s.id));
     }
     return c.json(workspace);
   });
@@ -935,6 +954,57 @@ export function createApp(options: AppOptions) {
       CreateDeckRequestSchema.parse(await jsonBody(c)),
     );
     return c.json(await deckDetail(options.workspace, created.id), 201);
+  });
+  // US-61: songs. A folder that is also a deck has the same ID, so the deck's access rule applies.
+  api.post("/songs", requireEditor, async (c) => {
+    const id = await createWorkspaceSong(options.workspace, CreateSongRequestSchema.parse(await jsonBody(c)));
+    return c.json({ ...(await songDetail(options.workspace, id)), draft: null }, 201);
+  });
+  api.get("/songs/:id", async (c) => {
+    const id = c.req.param("id");
+    await requireDeckAccess(c, id);
+    const detail = await songDetail(options.workspace, id);
+    if (mode === "team" && c.get("authUser")!.role === "viewer") return c.json({ ...detail, draft: null });
+    const key = await draftKey(options.workspace, id, actorKey(c));
+    let draft = await songDrafts.read(key);
+    if (draft?.text === detail.text) {
+      // It was saved after all.
+      await songDrafts.remove(key);
+      draft = null;
+    }
+    return c.json({ ...detail, draft });
+  });
+  api.put("/songs/:id", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    await findSong(options.workspace, id);
+    const { baseHash, text } = SaveSongRequestSchema.parse(await jsonBody(c));
+    const hash = await saveSong(options.workspace, id, baseHash, text);
+    // The song is safe now. A copy that cannot be removed must not make this look like a failure.
+    await songDrafts.remove(await draftKey(options.workspace, id, actorKey(c))).catch(() => {});
+    return c.json({ hash });
+  });
+  // US-73: closing the request cancels the export.
+  api.post("/songs/:id/export", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    const { hash } = ExportSongRequestSchema.parse(await jsonBody(c));
+    return c.json(await songExports.start(options.workspace, id, hash, c.req.raw.signal));
+  });
+  // US-62: the recovery copy.
+  api.put("/songs/:id/draft", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    const { baseHash, text } = SaveSongRequestSchema.parse(await jsonBody(c));
+    checkSize(text);
+    await songDrafts.write(await draftKey(options.workspace, id, actorKey(c)), { baseHash, text });
+    return c.body(null, 204);
+  });
+  api.delete("/songs/:id/draft", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    await songDrafts.remove(await draftKey(options.workspace, id, actorKey(c)));
+    return c.body(null, 204);
   });
   // US-20: duplicate a deck beside itself.
   api.post("/decks/:id/duplicate", requireEditor, async (c) => {
@@ -1370,6 +1440,7 @@ export function createApp(options: AppOptions) {
         headers: {
           "Content-Type": STATIC_TYPES[path.extname(file!)] ?? "application/octet-stream",
           "Cache-Control": "no-cache",
+          ...(SOUND_WORKER.test(pathname) ? { "Content-Security-Policy": SOUND_WORKER_CSP } : {}),
         },
       });
     }
@@ -1387,7 +1458,7 @@ export function createApp(options: AppOptions) {
     clearInterval(sweep);
     jobs.cancelAll();
     presentEvents.closeAll();
-    await players.closeAll();
+    await Promise.all([players.closeAll(), songExports.close()]);
   };
   return Object.assign(app, { shutdown, players, jobs, git, presentEvents });
 }

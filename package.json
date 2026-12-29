@@ -1,6 +1,6 @@
 {
   "name": "@flipbook-md/studio",
-  "version": "0.5.0",
+  "version": "0.7.0",
   "private": true,
   "description": "Self-hosted editor for Flipbook MD decks, themes, templates, blueprints and media kits.",
   "license": "MIT",
@@ -33,6 +33,7 @@
   },
   "dependencies": {
     "@flipbook-md/core": "~0.24.0",
+    "@flipbook-md/score": "~0.3.0",
     "@hono/node-server": "^2.1.13",
     "hono": "^4.13.21",
     "mammoth": "^1.13.1",

@@ -1,0 +1,73 @@
+# A small band made only from formulas: drums, bass, strings and a bell.
+# Hear it with: flipbook score export examples/band.score.yml
+version: 1
+seed: 42
+duration: 16
+scale: { root: A2, mode: minor_pentatonic }
+tempo: [{ beat: 0, bpm: 105 }]
+
+sounds:
+  # A sine wave that falls 30 semitones in a moment.
+  kick:
+    {
+      kind: additive,
+      partials: [2.5],
+      pitch: "30 * exp(-35 * t)",
+      envelope: { attack: 0.001, decay: 0.35, sustain: 0 },
+    }
+  snare:
+    {
+      kind: noise,
+      filter: band,
+      cutoff: "1200 + 3000 * exp(-30 * t)",
+      q: 0.7,
+      envelope: { attack: 0, decay: 0.2, sustain: 0 },
+    }
+  hat: { kind: noise, filter: high, cutoff: 9000, envelope: { attack: 0, decay: 0.05, sustain: 0 } }
+  bass:
+    {
+      kind: fm,
+      ratio: 1,
+      index: "2.5 * exp(-6 * t)",
+      envelope: { attack: 0.005, decay: 0.4, sustain: 0.6, release: 0.08 },
+    }
+  string: { kind: resonator, modes: [1, 2, 3, 4, 5, 6, 7, 8], decay: 1.8, envelope: { release: 0.3 } }
+  bell:
+    {
+      kind: fm,
+      ratio: 3.5,
+      index: "3 * velocity * exp(-5 * t)",
+      envelope: { attack: 0.002, decay: 1.5, sustain: 0, release: 1 },
+    }
+
+parts:
+  - {
+      id: kick,
+      sound: kick,
+      rhythm: { rule: steps, pattern: "X...x...X..x...." },
+      melody: { rule: notes, notes: [A1] },
+    }
+  - {
+      id: snare,
+      sound: snare,
+      rhythm: { rule: steps, pattern: "....X.......X..." },
+      melody: { rule: notes, notes: [A3] },
+    }
+  - {
+      id: hat,
+      sound: hat,
+      rhythm: { rule: euclidean, pulses: 11, steps: 16 },
+      melody: { rule: notes, notes: [A5] },
+    }
+  - id: bass
+    sound: bass
+    rhythm: { rule: steps, pattern: "X..x..x.X..x..x." }
+    melody: { rule: notes, notes: [A1, A1, E2, G1, G1, D2, C2, C2, G1, D2, D2, A1] }
+  - id: strings
+    sound: string
+    rhythm: { rule: euclidean, pulses: 9, steps: 16, gate: 0.6 }
+    melody: { rule: lsystem, axiom: A, grammar: { A: A+B, B: A--B }, iterations: 6, octaves: 1, octave: 1 }
+  - id: bell
+    sound: bell
+    rhythm: { rule: euclidean, pulses: 5, steps: 16, rotate: 2 }
+    melody: { rule: markov, order: 2, octaves: 2, octave: 2 }

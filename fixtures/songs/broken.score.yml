@@ -1,0 +1,8 @@
+version: 1
+seed: 1
+duration: 90
+scale: { root: A2, mode: minor }
+parts:
+  - id: a
+    rhythm: { rule: steps, pattern: "x..." }
+    melody: { rule: markov }

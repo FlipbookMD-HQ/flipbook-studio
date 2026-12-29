@@ -11,6 +11,7 @@ import { MediaKitScreen } from "../src/ui/screens/MediaKitScreen.js";
 
 const workspace: Workspace = {
   root: "/tmp/ws",
+  songs: [],
   decks: [
     {
       id: "dGFsaw",

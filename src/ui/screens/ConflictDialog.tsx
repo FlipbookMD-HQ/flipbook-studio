@@ -23,6 +23,41 @@ export function ConflictDialog({
   onReload: (disk: DiskVersion) => void;
   onCancel: () => void;
 }) {
+  return (
+    <VersionsDialog
+      what="slide"
+      disk={disk?.draft.markdown ?? null}
+      mine={mine.markdown}
+      reloadLabel="Reload (discard my changes)"
+      onOverwrite={() => disk && onOverwrite(disk.hash)}
+      onReload={() => disk && onReload(disk)}
+      onCancel={onCancel}
+    />
+  );
+}
+
+/** Shows both texts of something that changed on disk, and lets the user choose. */
+export function VersionsDialog({
+  what,
+  disk,
+  mine,
+  reloadLabel,
+  reloadProblem,
+  onOverwrite,
+  onReload,
+  onCancel,
+}: {
+  what: "slide" | "song";
+  /** Null when it is no longer on disk, or not read yet. */
+  disk: string | null;
+  mine: string;
+  reloadLabel: string;
+  /** Why the version on disk cannot be used. */
+  reloadProblem?: string | undefined;
+  onOverwrite: () => void;
+  onReload: () => void;
+  onCancel: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
 
@@ -32,7 +67,7 @@ export function ConflictDialog({
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(mine.markdown);
+      await navigator.clipboard.writeText(mine);
       setCopied("copied");
     } catch {
       setCopied("failed");
@@ -43,24 +78,24 @@ export function ConflictDialog({
     <dialog ref={dialog} className="dialog conflict" aria-labelledby="conflict-title" onCancel={onCancel}>
       <h2 id="conflict-title">Changed on disk</h2>
       <p>
-        A newer change was saved on disk after you opened this slide. Compare the version on disk with your
+        A newer change was saved on disk after you opened this {what}. Compare the version on disk with your
         local edits and choose what to keep.
       </p>
       <div className="conflict-compare">
         <div>
           <h3>Version on disk</h3>
-          {disk ? (
+          {disk !== null ? (
             <pre className="disk-version" data-testid="disk-version">
-              {disk.draft.markdown || "(empty)"}
+              {disk || "(empty)"}
             </pre>
           ) : (
-            <p className="hint">The slide is no longer on disk, so it can only be saved over.</p>
+            <p className="hint">The {what} is no longer on disk, so it can only be saved over.</p>
           )}
         </div>
         <div>
           <h3>Your local edits</h3>
           <pre className="disk-version" data-testid="local-version">
-            {mine.markdown || "(empty)"}
+            {mine || "(empty)"}
           </pre>
         </div>
       </div>
@@ -74,6 +109,7 @@ export function ConflictDialog({
           Could not copy. Select the text in the editor and copy it by hand.
         </p>
       ) : null}
+      {reloadProblem ? <p className="hint">{reloadProblem}</p> : null}
       <div className="actions">
         <button type="button" onClick={onCancel}>
           Cancel
@@ -81,15 +117,10 @@ export function ConflictDialog({
         <button type="button" onClick={copy}>
           Copy my text
         </button>
-        <button type="button" disabled={!disk} onClick={() => disk && onReload(disk)}>
-          Reload (discard my changes)
+        <button type="button" disabled={disk === null || Boolean(reloadProblem)} onClick={onReload}>
+          {reloadLabel}
         </button>
-        <button
-          type="button"
-          className="primary"
-          disabled={!disk}
-          onClick={() => disk && onOverwrite(disk.hash)}
-        >
+        <button type="button" className="primary" disabled={disk === null} onClick={onOverwrite}>
           Overwrite with mine
         </button>
       </div>

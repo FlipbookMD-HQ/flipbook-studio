@@ -1,0 +1,660 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
+import type { Score } from "@flipbook-md/score/browser";
+import * as arrange from "./blocks";
+import type { SongDocument } from "./document";
+import { NumberField, TextField } from "./fields";
+import { addPart, copyPart, freeId, removePart, renamePart } from "./parts";
+import { placeOf } from "./Pattern";
+import { beatsOf, type Player, timeAt } from "./player";
+
+/** Pixels. The styles use the same sizes. */
+const RULER = 26;
+const TRACK = 52;
+const HANDLE = 8;
+/** The widest beat. */
+const MOST_ZOOM = 96;
+const ZOOM_STEP = 1.5;
+
+const beats = (count: number) => {
+  const short = Math.round(count * 100) / 100;
+  return `${short} ${short === 1 ? "beat" : "beats"}`;
+};
+/** Bars with a number, so that the numbers never touch. */
+export const barStep = (barWidth: number) => {
+  let step = 1;
+  while (barWidth * step < 34) step *= 2;
+  return step;
+};
+
+/** US-65: every part on its own track, and the blocks where it plays. */
+export function Timeline({
+  doc,
+  score,
+  index,
+  onSelect,
+  player,
+  readOnly,
+}: {
+  doc: SongDocument;
+  score: Score;
+  /** The chosen part. */
+  index: number;
+  onSelect: (id: string) => void;
+  player: Player;
+  readOnly: boolean;
+}) {
+  const sound = useSyncExternalStore(player.subscribe, () => player.sound);
+  const endBeat = sound?.endBeat ?? arrange.guessEnd(score);
+  const last = arrange.lastBeat(endBeat);
+  const { beatsPerBar } = score;
+  const part = score.parts[index]!;
+  const blocks = arrange.blocksOf(part);
+  // The block of another part does not count any more.
+  const [chosen, setChosen] = useState({ part: part.id, block: 0 });
+  const at = chosen.part === part.id ? Math.min(chosen.block, blocks.length - 1) : 0;
+  const block = blocks[at]!;
+  const [refused, setRefused] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
+  const [asking, setAsking] = useState(false);
+
+  const describe = (id: string, all: arrange.Block[], i: number) => {
+    const { from, to } = all[i]!;
+    const which = all.length > 1 ? `${id}, block ${i + 1} of ${all.length}` : id;
+    return `${which}: ${beats((to ?? Math.max(last, from)) - from)} from ${placeOf(from, beatsPerBar).toLowerCase()}`;
+  };
+  const choose = (p: number, block: number) => {
+    const { id } = score.parts[p]!;
+    setChosen({ part: id, block });
+    if (id !== part.id) onSelect(id);
+  };
+
+  /** Uses a new list of blocks for a part, and says where the block is now. */
+  function change(p: number, next: arrange.Block[], block: number, drag: string | null = null) {
+    // Read again: during a drag, the song may be newer than this page.
+    const now = doc.getState().score.parts[p]!;
+    const problem = doc.edit((text) => arrange.setBlocks(text, p, next, last), drag);
+    setRefused(problem);
+    if (problem) return problem;
+    setChosen({ part: now.id, block });
+    setSaid(describe(now.id, next, block));
+    return null;
+  }
+  function add(p: number, length: number, after: number) {
+    const found = arrange.addBlock(arrange.blocksOf(score.parts[p]!), length, after, last);
+    if (!found) return setRefused("There is no room for another block. Make one shorter first.");
+    change(p, found.blocks, found.index);
+    if (p !== index) onSelect(score.parts[p]!.id);
+  }
+  function remove(p: number, i: number) {
+    const all = arrange.blocksOf(score.parts[p]!);
+    if (all.length === 1) return setAsking(true);
+    change(p, all.toSpliced(i, 1), Math.max(0, i - 1));
+  }
+
+  function onKeyDown(event: KeyboardEvent, p: number, i: number) {
+    if (readOnly || event.ctrlKey || event.metaKey) return;
+    const all = arrange.blocksOf(score.parts[p]!);
+    const { from, to } = all[i]!;
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (step) {
+      event.preventDefault();
+      // From an edge between two beats, the next beat is the nearest one in that direction.
+      const next = (beat: number) => (step < 0 ? Math.ceil(beat) : Math.floor(beat)) + step;
+      const moved = event.shiftKey
+        ? arrange.resizeBlock(all, i, "to", next(to ?? last), last)
+        : event.altKey
+          ? arrange.resizeBlock(all, i, "from", next(from), last)
+          : arrange.moveBlock(all, i, next(from), last);
+      change(p, moved, i);
+    } else if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      choose(p, i);
+      remove(p, i);
+    }
+  }
+
+  function act(edit: () => string | null, next: string) {
+    const problem = edit();
+    setRefused(problem);
+    if (!problem) onSelect(next);
+    return problem;
+  }
+  const create = () => {
+    const id = freeId(score, "part");
+    act(() => doc.edit((text, score) => addPart(text, score, id)), id);
+  };
+  const copy = () => {
+    const id = freeId(score, part.id);
+    act(() => doc.edit((text) => copyPart(text, index, id)), id);
+  };
+  const drop = () => {
+    const next = score.parts[index + 1] ?? score.parts[index - 1];
+    if (next) act(() => doc.edit((text) => removePart(text, index)), next.id);
+  };
+  const only = score.parts.length === 1;
+  const before = at ? (blocks[at - 1]!.to ?? last) : 0;
+  const after = blocks[at + 1]?.from ?? Math.max(last, block.to ?? last);
+  const end = block.to ?? Math.max(last, block.from + 1);
+
+  return (
+    <section aria-labelledby="timeline-title" className="timeline" data-testid="timeline">
+      <h2 id="timeline-title">Timeline</h2>
+      <Tracks
+        {...{ score, index, last, endBeat, player, readOnly, choose, onKeyDown, describe }}
+        chosen={at}
+        onDrag={change}
+        onAdd={(p, beat) => {
+          if (beat >= last) return;
+          // Here and nowhere else, so shorter when the next block is close.
+          const next = arrange.blocksOf(score.parts[p]!).find((block) => block.from > beat);
+          add(p, Math.min(beatsPerBar, (next?.from ?? last) - beat), beat);
+        }}
+      />
+      <p className="sr-only" role="status" data-testid="timeline-said">
+        {said}
+      </p>
+      {refused ? (
+        <p className="field-error" role="alert">
+          {refused}
+        </p>
+      ) : null}
+      <fieldset className="song-settings" disabled={readOnly}>
+        <legend>
+          {part.id}, block {at + 1} of {blocks.length}
+        </legend>
+        <NumberField
+          key={`first ${part.id} ${at}`}
+          label="First beat"
+          hint={placeOf(block.from, beatsPerBar)}
+          value={block.from + 1}
+          limit={{
+            min: before + 1,
+            max: Math.max(end, block.from + 1),
+            why: `Use a beat from ${before + 1} to ${end}.`,
+          }}
+          onChange={(beat) => change(index, arrange.resizeBlock(blocks, at, "from", beat - 1, last), at)}
+        />
+        <NumberField
+          key={`last ${part.id} ${at}`}
+          label="Last beat"
+          hint={
+            block.to === null
+              ? "Plays until the song ends."
+              : `Ends before ${placeOf(end, beatsPerBar).toLowerCase()}`
+          }
+          value={end}
+          limit={{
+            min: Math.min(end, block.from + 1),
+            max: after,
+            why: `Use a beat from ${block.from + 1} to ${after}.`,
+          }}
+          onChange={(beat) => change(index, arrange.resizeBlock(blocks, at, "to", beat, last), at)}
+        />
+        <div className="field">
+          <span>Blocks</span>
+          <div className="timeline-actions">
+            <button type="button" onClick={() => add(index, beatsPerBar, block.to ?? last)}>
+              Add a block
+            </button>
+            <button type="button" onClick={() => add(index, end - block.from, block.to ?? last)}>
+              Copy block
+            </button>
+            <button type="button" onClick={() => remove(index, at)}>
+              Remove block
+            </button>
+          </div>
+          <small className="hint">The part starts its phrase again in every block.</small>
+        </div>
+        <TextField
+          key={`name of ${part.id}`}
+          label="Part name"
+          value={part.id}
+          onChange={(typed) => {
+            const id = typed.trim();
+            const problem = doc.edit((text, score) => renamePart(text, score, index, id));
+            if (!problem) onSelect(id);
+            return problem;
+          }}
+        />
+        <div className="field">
+          <span>Parts</span>
+          <div className="timeline-actions">
+            <button type="button" onClick={create}>
+              Add a part
+            </button>
+            <button type="button" onClick={copy}>
+              Copy part
+            </button>
+            <button type="button" disabled={only} onClick={drop}>
+              Remove part
+            </button>
+          </div>
+          <small className="hint">
+            {only ? "A song needs at least one part." : "A copy plays the same notes until you change it."}
+          </small>
+        </div>
+      </fieldset>
+      <details>
+        <summary>Keys for a block</summary>
+        <p className="muted">
+          Left and Right move it by a beat. With Shift they move its end, and with Alt its start. Delete
+          removes it. With the mouse, drag the block or its edges, and double-click an empty place to add one.
+        </p>
+      </details>
+      {asking ? (
+        <LastBlock
+          id={part.id}
+          only={only}
+          onKeep={() => setAsking(false)}
+          onRemove={() => {
+            setAsking(false);
+            drop();
+          }}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+function LastBlock({
+  id,
+  only,
+  onKeep,
+  onRemove,
+}: {
+  id: string;
+  only: boolean;
+  onKeep: () => void;
+  onRemove: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (!dialog.current!.open) dialog.current!.showModal();
+  }, []);
+  return (
+    <dialog ref={dialog} className="dialog" aria-labelledby="last-block-title" onClose={onKeep}>
+      <h2 id="last-block-title">This is the last block of {id}</h2>
+      <p>
+        {only
+          ? "A song needs at least one part, and a part needs at least one block."
+          : "A part without blocks is never heard. Do you want to remove the whole part? You can undo it."}
+      </p>
+      <div className="song-choice">
+        {only ? null : (
+          <button type="button" className="primary" onClick={onRemove}>
+            Remove {id}
+          </button>
+        )}
+        <button type="button" onClick={onKeep}>
+          Keep it
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+/** The name of a drag, so that Undo takes it back whole. */
+let drags = 0;
+interface Drag {
+  name: string;
+  part: number;
+  block: number;
+  /** What moves: one edge, or everything. */
+  edge: arrange.Edge | null;
+  /** The blocks and the beat where the drag began. */
+  blocks: arrange.Block[];
+  beat: number;
+}
+
+function Tracks({
+  score,
+  index,
+  chosen,
+  last,
+  endBeat,
+  player,
+  readOnly,
+  choose,
+  onKeyDown,
+  onDrag,
+  onAdd,
+  describe,
+}: {
+  score: Score;
+  index: number;
+  /** The chosen block of the chosen part. */
+  chosen: number;
+  last: number;
+  endBeat: number;
+  player: Player;
+  readOnly: boolean;
+  choose: (part: number, block: number) => void;
+  onKeyDown: (event: KeyboardEvent, part: number, block: number) => void;
+  onDrag: (part: number, blocks: arrange.Block[], block: number, drag: string) => void;
+  onAdd: (part: number, beat: number) => void;
+  describe: (id: string, blocks: arrange.Block[], index: number) => string;
+}) {
+  const { parts, beatsPerBar } = score;
+  const view = useRef<HTMLDivElement>(null);
+  const drag = useRef<Drag | null>(null);
+  const [room, setRoom] = useState(0);
+  /** How many times wider than the whole song in view. */
+  const [zoom, setZoom] = useState(1);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setRoom(Math.floor(entry!.contentRect.width)));
+    observer.observe(view.current!);
+    return () => observer.disconnect();
+  }, []);
+  // A block can lie past the end after the song got shorter. It must stay within reach.
+  const shown = Math.max(
+    last,
+    ...parts.flatMap((part) => arrange.blocksOf(part).map((b) => b.to ?? b.from + 1)),
+  );
+  const fit = Math.max(1, room) / shown;
+  const mostZoom = Math.max(1, MOST_ZOOM / fit);
+  const size = fit * Math.min(zoom, mostZoom);
+  const width = shown * size;
+  const height = RULER + parts.length * TRACK;
+
+  /** Zooms around the marker when it is in view, and else around the middle. */
+  const [center, setCenter] = useState<{ beat: number; x: number } | null>(null);
+  function zoomTo(next: number) {
+    const { scrollLeft, clientWidth } = view.current!;
+    const { sound } = player;
+    const marker = sound ? beatsOf(sound)(player.position) * size - scrollLeft : -1;
+    const x = marker >= 0 && marker <= clientWidth ? marker : clientWidth / 2;
+    setCenter({ beat: (scrollLeft + x) / size, x });
+    setZoom(Math.min(mostZoom, Math.max(1, next)));
+  }
+  useLayoutEffect(() => {
+    if (center) view.current!.scrollLeft = center.beat * size - center.x;
+    // Only a zoom moves the view, not a wider window.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [center]);
+
+  const beatOf = (event: { clientX: number }) => {
+    const { left } = view.current!.getBoundingClientRect();
+    return (event.clientX - left - view.current!.clientLeft + view.current!.scrollLeft) / size;
+  };
+
+  function grab(event: PointerEvent<HTMLButtonElement>, part: number, block: number) {
+    if (event.button !== 0) return;
+    choose(part, block);
+    if (readOnly) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    const handle = Math.min(HANDLE, box.width / 4);
+    const edge =
+      event.clientX - box.left < handle ? "from" : box.right - event.clientX < handle ? "to" : null;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = {
+      ...{ name: `block ${++drags}`, part, block, edge },
+      blocks: arrange.blocksOf(parts[part]!),
+      beat: beatOf(event),
+    };
+  }
+  function pull(event: PointerEvent) {
+    const now = drag.current;
+    if (!now) return;
+    const { blocks, block, edge } = now;
+    const moved = beatOf(event) - now.beat;
+    const { from, to } = blocks[block]!;
+    const start = edge === "to" ? (to ?? last) : from;
+    // A small move does not pull an edge that lies between two beats.
+    const wanted = Math.abs(moved) < 0.5 ? start : start + moved;
+    const next =
+      wanted === start
+        ? blocks
+        : edge
+          ? arrange.resizeBlock(blocks, block, edge, wanted, last)
+          : arrange.moveBlock(blocks, block, wanted, last);
+    const current = arrange.blocksOf(parts[now.part]!);
+    if (JSON.stringify(next) !== JSON.stringify(current)) onDrag(now.part, next, block, now.name);
+  }
+
+  return (
+    <>
+      <div className="timeline-actions">
+        <button type="button" disabled={zoom <= 1} onClick={() => zoomTo(zoom / ZOOM_STEP)}>
+          Zoom out
+        </button>
+        <button type="button" disabled={zoom >= mostZoom} onClick={() => zoomTo(zoom * ZOOM_STEP)}>
+          Zoom in
+        </button>
+        <button type="button" disabled={zoom <= 1} onClick={() => zoomTo(1)}>
+          Whole song
+        </button>
+      </div>
+      <div className="tracks">
+        <ul className="track-names" aria-label="Parts">
+          {parts.map((part, p) => (
+            <li key={part.id} data-testid="song-part">
+              <button
+                type="button"
+                className="part-button"
+                aria-pressed={p === index}
+                onClick={() => choose(p, 0)}
+              >
+                <strong>{part.id}</strong>
+                <span className="muted">
+                  {part.sound}
+                  {part.mute ? " · muted" : ""}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {/* It scrolls, so the keyboard has to reach it. */}
+        <div ref={view} className="track-view" tabIndex={0} role="group" aria-label="Tracks">
+          <div className="track-space" style={{ width, height }}>
+            {/* The Position slider does the same for the keyboard. */}
+            <div
+              className="track-ruler"
+              data-testid="timeline-ruler"
+              onPointerDown={(event) => {
+                const { sound } = player;
+                if (sound) player.seek(timeAt(sound, Math.min(endBeat, beatOf(event))));
+              }}
+            />
+            {parts.map((part, p) => {
+              const blocks = arrange.blocksOf(part);
+              return (
+                <div
+                  key={part.id}
+                  className="track"
+                  data-testid="track"
+                  data-chosen={p === index || undefined}
+                  style={{ top: RULER + p * TRACK }}
+                  onDoubleClick={(event) => {
+                    if (event.target === event.currentTarget && !readOnly)
+                      onAdd(p, Math.floor(beatOf(event)));
+                  }}
+                >
+                  {blocks.map((block, i) => {
+                    const to = block.to ?? Math.max(last, block.from + 1);
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        className="block"
+                        data-testid="block"
+                        data-muted={part.mute || undefined}
+                        aria-label={describe(part.id, blocks, i)}
+                        aria-pressed={p === index && i === chosen}
+                        style={{ left: block.from * size, width: (to - block.from) * size }}
+                        onPointerDown={(event) => grab(event, p, i)}
+                        onPointerMove={pull}
+                        onPointerUp={() => (drag.current = null)}
+                        onPointerCancel={() => (drag.current = null)}
+                        onClick={() => choose(p, i)}
+                        onKeyDown={(event) => onKeyDown(event, p, i)}
+                      />
+                    );
+                  })}
+                </div>
+              );
+            })}
+            {endBeat < shown ? (
+              <div className="track-end" style={{ left: endBeat * size, width: (shown - endBeat) * size }} />
+            ) : null}
+            <Drawing {...{ view, player, parts, beatsPerBar, shown, size, height, room }} />
+            <Marker {...{ view, player, size }} isDragging={() => drag.current !== null} />
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Bars, beats and notes. Only the visible piece is drawn, so a long song is as quick as a short one. */
+function Drawing({
+  view,
+  player,
+  parts,
+  beatsPerBar,
+  shown,
+  size,
+  height,
+  room,
+}: {
+  view: React.RefObject<HTMLDivElement | null>;
+  player: Player;
+  parts: Score["parts"];
+  beatsPerBar: number;
+  shown: number;
+  size: number;
+  height: number;
+  room: number;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const sound = useSyncExternalStore(player.subscribe, () => player.sound);
+  const ids = parts.map((part) => part.id).join(" ");
+  const notes = useMemo(() => {
+    if (!sound) return [];
+    const beatAt = beatsOf(sound);
+    return ids.split(" ").flatMap((id, track) => {
+      const own = sound.notes.filter((note) => note.part === id);
+      const low = own.reduce((least, note) => Math.min(least, note.pitch), Infinity);
+      const high = own.reduce((most, note) => Math.max(most, note.pitch), -Infinity);
+      return own.map((note) => ({
+        track,
+        from: beatAt(note.time),
+        to: beatAt(note.time + note.duration),
+        /** 0 is the part's highest note and 1 its lowest. */
+        place: high > low ? (high - note.pitch) / (high - low) : 0.5,
+        strength: 0.35 + 0.65 * note.velocity,
+      }));
+    });
+  }, [sound, ids]);
+
+  useEffect(() => {
+    const [element, scroller] = [canvas.current!, view.current!];
+    const context = element.getContext("2d")!;
+    const style = getComputedStyle(element);
+    const colour = (name: string) => style.getPropertyValue(name).trim();
+    const [line, text, muted] = [colour("--border-strong"), colour("--text"), colour("--muted")];
+    let frame = 0;
+    const draw = () => {
+      const scale = window.devicePixelRatio || 1;
+      const [w, h] = [Math.round(room * scale), Math.round(height * scale)];
+      if (element.width !== w || element.height !== h) [element.width, element.height] = [w, h];
+      context.setTransform(scale, 0, 0, scale, 0, 0);
+      context.clearRect(0, 0, room, height);
+      const left = scroller.scrollLeft;
+      const [first, end] = [left / size, (left + room) / size];
+      const barsApart = barStep(beatsPerBar * size);
+      context.font = `11px ${colour("--sans")}`;
+      for (let beat = Math.floor(first); beat <= Math.min(end, shown); beat++) {
+        const isBar = beat % beatsPerBar === 0;
+        const isNumbered = isBar && (beat / beatsPerBar) % barsApart === 0;
+        // Lines closer than this would be one grey area.
+        if (!isBar && size < 7) continue;
+        if (isBar && !isNumbered && beatsPerBar * size < 7) continue;
+        const x = Math.round(beat * size - left) + 0.5;
+        context.fillStyle = line;
+        context.globalAlpha = isBar ? 1 : 0.4;
+        context.fillRect(x, isNumbered ? 0 : RULER, 1, height);
+        if (!isNumbered) continue;
+        context.globalAlpha = 1;
+        context.fillStyle = muted;
+        context.fillText(String(beat / beatsPerBar + 1), x + 4, 16);
+      }
+      context.fillStyle = text;
+      for (const note of notes) {
+        if (note.to < first || note.from > end) continue;
+        context.globalAlpha = note.strength;
+        const y = RULER + note.track * TRACK + 11 + note.place * (TRACK - 26);
+        const wide = Math.max(1.5, (note.to - note.from) * size - 1);
+        context.fillRect(note.from * size - left, y, wide, 3);
+      }
+      context.globalAlpha = 1;
+    };
+    const later = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(draw);
+    };
+    draw();
+    scroller.addEventListener("scroll", later, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      scroller.removeEventListener("scroll", later);
+    };
+  }, [view, notes, beatsPerBar, shown, size, height, room]);
+
+  return (
+    <canvas
+      ref={canvas}
+      className="track-drawing"
+      data-notes={notes.length}
+      style={{ width: room, height }}
+      aria-hidden="true"
+    />
+  );
+}
+
+/** Where the song is now. It moves every frame, so it is on its own. */
+function Marker({
+  view,
+  player,
+  size,
+  isDragging,
+}: {
+  view: React.RefObject<HTMLDivElement | null>;
+  player: Player;
+  size: number;
+  isDragging: () => boolean;
+}) {
+  const marker = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let frame = 0;
+    let [sound, beatAt] = [player.sound, player.sound && beatsOf(player.sound)];
+    const show = () => {
+      cancelAnimationFrame(frame);
+      if (sound !== player.sound) [sound, beatAt] = [player.sound, player.sound && beatsOf(player.sound)];
+      const x = (beatAt?.(player.position) ?? 0) * size;
+      if (marker.current) marker.current.style.transform = `translateX(${x}px)`;
+      if (player.state !== "playing") return;
+      const scroller = view.current;
+      if (scroller && !isDragging()) {
+        const { scrollLeft, clientWidth } = scroller;
+        if (x < scrollLeft || x > scrollLeft + clientWidth) scroller.scrollLeft = x - clientWidth * 0.1;
+      }
+      frame = requestAnimationFrame(show);
+    };
+    const stop = player.subscribe(show);
+    show();
+    return () => {
+      cancelAnimationFrame(frame);
+      stop();
+    };
+  });
+  return <div ref={marker} className="pattern-marker" data-testid="timeline-marker" />;
+}
