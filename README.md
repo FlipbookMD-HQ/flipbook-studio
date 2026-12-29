@@ -6,7 +6,7 @@
 
 Studio is the visual editor for [Flipbook MD](https://github.com/FlipbookMD-HQ/flipbook-md). Your decks stay plain files in a folder you choose, so they work with the `flipbook` command line too, and you can keep them in git. Nothing is uploaded anywhere. AI is optional. A model can run on your own machine, or you can connect Claude, OpenAI, or another HTTPS service and choose a model for each task.
 
-> **Version 0.3.2.** [Report a problem](https://github.com/FlipbookMD-HQ/flipbook-studio/issues).
+> **Version 0.7.0.** [What is new](docs/release-notes-v0.7.0.md). [Report a problem](https://github.com/FlipbookMD-HQ/flipbook-studio/issues).
 
 ## Quick start
 
@@ -204,7 +204,7 @@ npm uninstall -g @flipbook-md/studio
 To try a specific version without installing it, use its link from the [releases page](https://github.com/FlipbookMD-HQ/flipbook-studio/releases):
 
 ```sh
-npx https://github.com/FlipbookMD-HQ/flipbook-studio/releases/download/v0.3.2/flipbook-studio.tgz ~/decks
+npx https://github.com/FlipbookMD-HQ/flipbook-studio/releases/download/v0.7.0/flipbook-studio.tgz ~/decks
 ```
 
 ### Troubleshooting
