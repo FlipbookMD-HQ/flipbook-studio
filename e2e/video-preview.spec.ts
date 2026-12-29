@@ -247,7 +247,7 @@ test("goes on in silence after the song, and plays a scene without music", async
   await expect(page.getByLabel("from second")).toBeVisible();
 });
 
-test("comes back after the graphics card was lost, and after sleep", async ({ page }) => {
+test("comes back after the graphics card was lost", async ({ page }) => {
   await writeFile(file(SCENE), plain());
   await openReady(page);
   await slider(page).fill("2");
@@ -266,6 +266,27 @@ test("comes back after the graphics card was lost, and after sleep", async ({ pa
   await lose(false);
   await expect(page.locator("canvas[data-old]")).toHaveCount(0, { timeout: 10_000 });
   await expect.poll(() => share(canvas(page), "green"), { timeout: 10_000 }).toBeGreaterThan(0.1);
+});
+
+test("stops when the computer sleeps, and goes on from the same moment", async ({ page }) => {
+  await writeFile(file(SCENE), plain());
+  await openReady(page);
+  await slider(page).fill("2");
+  await play(page).click();
+  await expect.poll(() => shownTime(page)).toBeGreaterThan(2.2);
+  // After sleep, an hour has passed for the computer, but not for the sound.
+  await page.evaluate(() => {
+    const now = Date.now;
+    Date.now = () => now() + 3_600_000;
+  });
+  await expect(play(page)).toBeVisible();
+  const kept = await position(page);
+  expect(kept).toBeGreaterThan(2.2);
+  expect(kept).toBeLessThan(7);
+  await expect.poll(async () => Math.abs((await shownTime(page)) - kept)).toBeLessThan(0.05);
+  expect(await share(canvas(page), "green")).toBeGreaterThan(0.1);
+  await play(page).click();
+  await expect.poll(() => shownTime(page)).toBeGreaterThan(kept + 0.2);
 });
 
 test("without WebGL 2, the song and saving still work", async ({ page }) => {
