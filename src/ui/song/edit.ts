@@ -26,6 +26,12 @@ const ORDERS: readonly (readonly string[])[] = [
   ["attack", "decay", "sustain", "release"],
   // US-87: scenes.
   ["version", "duration", "fps", "timing", "background", "nodes", "animations", "framing"],
+  // US-90: an object of a scene.
+  [
+    ...["id", "type", "space", "parent", "src", "idle", "kind", "shape", "text", "position", "rotation"],
+    ...["scale", "size", "textSize", "align", "intensity", "color", "opacity", "visible"],
+  ],
+  ["camera", "nodes"],
 ];
 
 /** Text that YAML would read as something else than text. */
@@ -39,7 +45,7 @@ export function inline(value: SongValue): string {
     return fields.length ? `{ ${fields.join(", ")} }` : "{}";
   }
   if (typeof value !== "string") return String(value);
-  return /^[A-Za-z_][\w-]*$/.test(value) && !RESERVED.test(value) ? value : JSON.stringify(value);
+  return /^[A-Za-z_][\w./-]*$/.test(value) && !RESERVED.test(value) ? value : JSON.stringify(value);
 }
 
 interface Edit {
@@ -49,9 +55,19 @@ interface Edit {
 }
 const apply = (text: string, { from, to, text: next }: Edit) => text.slice(0, from) + next + text.slice(to);
 
+/**
+ * US-90: one change looks at the same text many times, and a drag makes a change for every picture of
+ * the screen. Nothing here ever changes a document, so the last ones can be used again.
+ */
+const documents = new Map<string, Document>();
+const MOST_DOCUMENTS = 6;
 const read = (text: string): Document => {
+  const known = documents.get(text);
+  if (known) return known;
   const doc = parseDocument(text);
   if (doc.errors.length) throw new Error("A file with a mistake cannot be edited.");
+  if (documents.size >= MOST_DOCUMENTS) documents.delete(documents.keys().next().value!);
+  documents.set(text, doc);
   return doc;
 };
 const rangeOf = (node: Node): [number, number] => {
@@ -250,19 +266,40 @@ export function copyInSong(text: string, path: SongPath): string {
   const { items } = listAt(own, list);
   const item = items[index];
   if (!item) throw new Error(`There is no ${path.join(".")} in this file.`);
-  let shares = false;
-  visit(item, {
-    Node(_, node) {
-      if (isAlias(node) || node.anchor) shares = true;
-    },
-  });
   const value = valueAt(own, path);
   // A name for a shared value can be given only once, so such a part is written anew.
-  const written = shares ? inline(value) : own.slice(rangeOf(item)[0], contentEnd(item));
+  const written = shares(item) ? inline(value) : own.slice(rangeOf(item)[0], contentEnd(item));
   return insertInSong(own, [...list, index + 1], value, written);
 }
 
-/** Puts a new item into a list, after the one before it. `written` is its text, if it has a style. */
+/** Whether something in it has a name that other places use, or uses such a name. */
+function shares(item: Node): boolean {
+  let found = false;
+  visit(item, {
+    Node(_, node) {
+      if (isAlias(node) || node.anchor) found = true;
+    },
+  });
+  return found;
+}
+
+/** US-90: puts an item at another place in its list. Comments between items stay where they are. */
+export function moveInSong(text: string, list: SongPath, from: number, to: number): string {
+  if (from === to) return text;
+  const own = unshare(text, [...list, from]);
+  const { items, dashes } = listAt(own, list);
+  const item = items[from];
+  if (!item) throw new Error(`There is no ${[...list, from].join(".")} in this file.`);
+  const value = valueAt(own, [...list, from]);
+  const end = contentEnd(item);
+  // The comment on its last line belongs to it.
+  const written = shares(item)
+    ? inline(value)
+    : own.slice(rangeOf(item)[0], dashes ? lineEnd(own, own.slice(0, end).trimEnd().length) : end);
+  return insertInSong(removeItemFromSong(own, [...list, from]), [...list, to], value, written);
+}
+
+/** Puts a new item into a list, which may be empty or missing. `written` is its text, if it has a style. */
 export function insertInSong(
   text: string,
   path: SongPath,
@@ -270,8 +307,29 @@ export function insertInSong(
   written = inline(value),
 ): string {
   const [list, index] = [path.slice(0, -1), path.at(-1) as number];
-  const own = unshare(text, list, false);
+  let own = unshare(text, list, false);
+  if (read(own).getIn(list) == null) own = text = setInSong(own, list, []);
   const { items, dashes } = listAt(own, list);
+  const add = (from: number, to: number, added: string) =>
+    proven(text, apply(own, { from, to, text: added }), path, (holder) =>
+      (holder as unknown as SongValue[]).splice(index, 0, value),
+    );
+  const newline = own.includes("\r\n") ? "\r\n" : "\n";
+  if (index === 0 && !items.length) {
+    const [from, to] = rangeOf(read(own).getIn(list, true) as Node);
+    // A list of the whole file gets a line for each item.
+    if (list.length > 1) return add(from, to, `[${written}]`);
+    return add(own.slice(0, from).trimEnd().length, to, `${newline}  - ${written}`);
+  }
+  if (index === 0) {
+    const [first, dash] = [rangeOf(items[0]!)[0], dashes?.[0]];
+    if (dash === undefined) return add(first, first, `${written}, `);
+    return add(
+      dash,
+      dash,
+      `${own.slice(dash, first)}${written.trimEnd()}${newline}${own.slice(lineStart(own, dash), dash)}`,
+    );
+  }
   const before = items[index - 1];
   if (!before) throw new Error(`There is no place for ${path.join(".")} in this file.`);
   let at = contentEnd(before);
@@ -283,12 +341,9 @@ export function insertInSong(
     // Lines after the first one only fit when the item starts in the same column.
     const space = start - lineStart(own, start) - column - 1;
     at = lineEnd(own, own.slice(0, at).trimEnd().length);
-    const newline = own.includes("\r\n") ? "\r\n" : "\n";
     added = `${newline}${own.slice(lineStart(own, dash), dash)}-${" ".repeat(Math.max(1, space))}${written.trimEnd()}`;
   }
-  return proven(text, apply(own, { from: at, to: at, text: added }), path, (holder) =>
-    (holder as unknown as SongValue[]).splice(index, 0, value),
-  );
+  return add(at, at, added);
 }
 
 /** Removes an item of a list. Comments between items stay. */
@@ -297,7 +352,7 @@ export function removeItemFromSong(text: string, path: SongPath): string {
   const own = unshare(text, path);
   const { items, dashes } = listAt(own, list);
   const item = items[index];
-  if (!item || items.length < 2) throw new Error(`${path.join(".")} cannot be removed from this file.`);
+  if (!item) throw new Error(`${path.join(".")} cannot be removed from this file.`);
   let [from, to] = [rangeOf(item)[0], contentEnd(item)];
   if (dashes) {
     from = lineStart(own, dashes[index]!);
@@ -309,12 +364,18 @@ export function removeItemFromSong(text: string, path: SongPath): string {
     else from = own.slice(0, from).replace(/\r?\n$/, "").length;
   } else if (index > 0) {
     from = contentEnd(items[index - 1]!);
-  } else {
-    to = rangeOf(items[1]!)[0];
+  } else if (items[1]) {
+    to = rangeOf(items[1])[0];
   }
-  return proven(text, apply(own, { from, to, text: "" }), path, (holder) =>
-    (holder as unknown as SongValue[]).splice(index, 1),
-  );
+  let next = apply(own, { from, to, text: "" });
+  if (dashes && items.length === 1) {
+    // Without items, the dashes that made it a list are gone.
+    const map = read(own).getIn(list.slice(0, -1), true) as YAMLMap;
+    const key = (map.items as Pair[]).find((pair) => keyOf(pair) === String(list.at(-1)))!.key as Node;
+    const at = own.indexOf(":", rangeOf(key)[1]) + 1;
+    next = apply(next, { from: at, to: at, text: " []" });
+  }
+  return proven(text, next, path, (holder) => (holder as unknown as SongValue[]).splice(index, 1));
 }
 
 type Fields = Record<string | number, SongValue>;

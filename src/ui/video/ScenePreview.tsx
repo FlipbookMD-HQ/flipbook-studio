@@ -11,7 +11,12 @@ import type { VideoFile } from "../../shared/api";
 import { videoFileUrl } from "../api";
 import { IssueList } from "../song/Mistakes";
 import type { Player } from "../song/player";
+import type { ProjectDocument } from "./document";
 import { frameTime, SlowWatch } from "./frames";
+import { type Handles, handlesOf } from "./handles";
+import { moveBy, positionsOf, setField } from "./nodes";
+import { nodeOf, tidy } from "./placement";
+import { type Placing, PlacingHandles, usePlacing } from "./ScenePlacing";
 
 const FORMATS: { format: Format; label: string; name: string }[] = [
   { format: "9x16", label: "9:16", name: "Vertical" },
@@ -22,6 +27,12 @@ const RECOVER_MS = 3000;
 
 /** The stages that show a picture, and the moment that each one shows. */
 type Shown = Map<Format, { stage: Stage; canvas: HTMLCanvasElement; time: number }>;
+/** `name` is the step for Undo that added it. */
+export interface Fit {
+  id: string;
+  name: string;
+  done: () => void;
+}
 type Found = Partial<Record<Format, { problems: Issue[]; failed: string | null }>>;
 
 /** US-89: the scene in both formats. It follows the player, also while the scene or the song changes. */
@@ -32,6 +43,8 @@ export function ScenePreview({
   files,
   player,
   isOld,
+  placing,
+  fit,
 }: {
   id: string;
   /** The last scene without a mistake. */
@@ -41,6 +54,10 @@ export function ScenePreview({
   player: Player;
   /** Whether the scene has a mistake now, so that an earlier one is shown. */
   isOld: boolean;
+  /** US-90: how to change the scene in the picture. Null while it cannot be changed. */
+  placing: Placing | null;
+  /** A character that was just added. Nobody knows how large it is before it is seen. */
+  fit: Fit | null;
 }) {
   const [show, setShow] = useState<Format | "both">("both");
   const [slow, setSlow] = useState(false);
@@ -124,7 +141,8 @@ export function ScenePreview({
           : visible.map(({ format, name }) => (
               <Picture
                 key={`${format} ${attempt}`}
-                {...{ id, format, name, scene, timing, versions, player, shown, report }}
+                {...{ id, format, name, scene, timing, versions, player, shown, report, placing }}
+                fit={format === visible[0]!.format ? fit : null}
                 onLost={restart}
               />
             ))}
@@ -176,6 +194,8 @@ function Picture({
   shown,
   report,
   onLost,
+  placing,
+  fit,
 }: {
   id: string;
   format: Format;
@@ -188,8 +208,15 @@ function Picture({
   shown: { readonly current: Shown };
   report: (format: Format, problems: Issue[], failed: string | null) => void;
   onLost: () => void;
+  placing: Placing | null;
+  fit: Fit | null;
 }) {
   const place = useRef<HTMLDivElement>(null);
+  const area = useRef<HTMLElement>(null);
+  /** Rises when the picture may show something else at the same moment. */
+  const loads = useRef(0);
+  const fits = useRef<{ fit: Fit | null; count: number }>({ fit: null, count: 0 });
+  const [handles, setHandles] = useState<{ id: string; at: Handles; height: number } | null>(null);
   const newest = useRef(versions);
   const [made, setMade] = useState<{ stage: Stage; canvas: HTMLCanvasElement } | null>(null);
   const [ready, setReady] = useState(false);
@@ -233,7 +260,11 @@ function Picture({
     const { stage, canvas } = made;
     newest.current = versions;
     stage.draw(frameTime(scene, player.position));
-    void stage.load(scene, timing).then(({ problems }) => {
+    const loading = stage.load(scene, timing);
+    // A change of values is already drawn.
+    loads.current++;
+    void loading.then(({ problems }) => {
+      loads.current++;
       if (isOld) return;
       if (!shown.current.has(format)) {
         // It is prepared, so it can be shown without a delay. The next look draws the right moment.
@@ -248,10 +279,82 @@ function Picture({
     };
   }, [made, scene, timing, versions, format, player, shown, report]);
 
+  const stage = ready && made ? made.stage : null;
+  const control = usePlacing({ format, scene, stage, area, placing });
+  const selected = placing?.selected ?? null;
+  const node = selected === null ? undefined : scene.nodes.find((node) => node.id === selected);
+  const doc = placing?.doc;
+  useEffect(() => {
+    if (!stage || !node) return;
+    let handle = 0;
+    let seen = "";
+    // The object also moves by itself, with its animations and the ones of its groups.
+    const look = () => {
+      handle = requestAnimationFrame(look);
+      const now = `${shown.current.get(format)?.time} ${loads.current}`;
+      if (now === seen) return;
+      seen = now;
+      const at = handlesOf(stage, node, format);
+      if (fit?.id === node.id && doc && at?.corners) {
+        // Something near looks larger than its scale says, so it takes a few steps.
+        if (fits.current.fit !== fit) fits.current = { fit, count: 0 };
+        if (++fits.current.count > MOST_FITS || !fitInPicture(doc, stage, fit, at)) fit.done();
+      }
+      const height = area.current?.clientHeight ?? 0;
+      setHandles((before) => {
+        const next = at && { id: node.id, at, height };
+        return JSON.stringify(before) === JSON.stringify(next) ? before : next;
+      });
+    };
+    look();
+    return () => cancelAnimationFrame(handle);
+  }, [stage, node, format, shown, fit, doc]);
+
   return (
-    <figure data-format={format} data-ready={ready || undefined}>
+    <figure
+      ref={area}
+      data-format={format}
+      data-ready={ready || undefined}
+      data-placing={placing ? "" : undefined}
+      onPointerDown={control.press}
+      onPointerMove={control.move}
+      onPointerUp={control.end}
+      onPointerCancel={control.end}
+    >
       <div ref={place} role="img" aria-label={`${name} video`} />
+      {placing && node && handles?.id === node.id ? (
+        <PlacingHandles
+          {...{ node, scene, format, control }}
+          where={name.toLowerCase()}
+          handles={handles.at}
+          height={handles.height}
+          readOnly={placing.readOnly}
+        />
+      ) : null}
       {ready ? null : <figcaption className="muted">Loading the scene…</figcaption>}
     </figure>
   );
+}
+
+const MOST_FITS = 8;
+/**
+ * Gives a new character a size and a place where all of it is seen, as part of the step that added it.
+ * Returns whether it changed something.
+ */
+function fitInPicture(doc: ProjectDocument, stage: Stage, { id, name }: Fit, at: Handles): boolean {
+  const [left, top] = at.corners![0]!;
+  const [right, bottom] = at.corners![2]!;
+  const factor = Math.min(0.6 / (bottom - top), 0.7 / (right - left));
+  if (!Number.isFinite(factor) || factor <= 0) return false;
+  const [x, y] = [(left + right) / 2, (top + bottom) / 2];
+  if (Math.abs(factor - 1) < 0.03 && Math.hypot(x - 0.5, y - 0.5) < 0.02) return false;
+  // The point that it turns around is often between the feet, not in the middle.
+  const away = (middle: number, origin: number) => 0.5 - (middle - origin) * factor;
+  const to = stage.drag(id, [away(x, at.origin[0]), away(y, at.origin[1])]);
+  const refused = doc.editScene((text, scene) => {
+    const scale = Math.max(0.001, tidy((nodeOf(scene, id).scale ?? 1) * factor));
+    const distance = to.map((value, i) => value - at.position[i]!);
+    return moveBy(setField(text, id, "scale", scale), id, positionsOf(scene, id), distance);
+  }, name);
+  return refused === null;
 }
