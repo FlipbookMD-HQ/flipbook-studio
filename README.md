@@ -227,7 +227,7 @@ npm uninstall -g @flipbook-md/studio
 To try a specific version without installing it, use its link from the [releases page](https://github.com/FlipbookMD-HQ/flipbook-studio/releases):
 
 ```sh
-npx https://github.com/FlipbookMD-HQ/flipbook-studio/releases/download/v0.7.0/flipbook-studio.tgz ~/decks
+npx https://github.com/FlipbookMD-HQ/flipbook-studio/releases/download/v0.8.0/flipbook-studio.tgz ~/decks
 ```
 
 ### Troubleshooting
