@@ -40,6 +40,8 @@ export function useExport<Hash>({
   onClose: () => void;
 }) {
   const stop = useRef<AbortController | null>(null);
+  /** The last request that is still on its way. */
+  const starting = useRef<Promise<unknown>>(Promise.resolve());
   const [state, setState] = useState<ExportState>({ at: "ready" });
 
   const start = () =>
@@ -54,7 +56,14 @@ export function useExport<Hash>({
       }
       signal.throwIfAborted();
       setState({ at: "making", job: null, done: 0, total: 0 });
-      return (await begin(wanted)).jobId;
+      // One that was cancelled before it had started is stopped first, or it would be in the way.
+      await starting.current;
+      signal.throwIfAborted();
+      const started = begin(wanted);
+      starting.current = started
+        .then(({ jobId }) => (signal.aborted ? cancelJob(jobId) : null))
+        .catch(() => {});
+      return (await started).jobId;
     });
 
   /** Starts an export, or joins one, and shows how it goes until it ends. */
@@ -63,8 +72,8 @@ export function useExport<Hash>({
     try {
       const job = await begin(signal);
       if (!job) return;
-      // Cancelled while it was starting.
-      if (signal.aborted) return void (await cancelJob(job));
+      // Cancelled while it was starting: `starting` stops it.
+      if (signal.aborted) return;
       let last: JobEvent | undefined;
       await followJob(
         job,

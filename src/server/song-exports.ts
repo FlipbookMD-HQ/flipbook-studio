@@ -18,6 +18,9 @@ const WORKER = new URL(
 /** The steps of an export (see song-export.worker.ts). */
 const [MAKING, CANCELLED] = [0, 2];
 
+/** How long a new export waits for the one before: one that was cancelled, or that may be ending. */
+const [TIDY_MS, ENDING_MS] = [15_000, 1000];
+
 const cancelled = () => new StudioError(409, "CANCELLED", "The export was cancelled.");
 
 /**
@@ -58,7 +61,10 @@ function run(
 
 export class SongExports {
   /** The folders that are being written, and how to stop that. */
-  readonly #running = new Map<string, { stop: AbortController; done: Promise<unknown> }>();
+  readonly #running = new Map<
+    string,
+    { stop: AbortController; signal: AbortSignal; done: Promise<unknown> }
+  >();
 
   constructor(
     private readonly log: (line: string) => void,
@@ -104,10 +110,12 @@ export class SongExports {
     );
   }
 
-  /** An export that was just cancelled may still be putting the earlier files back. */
+  /** A cancelled export may still be tidying up, which a slow computer needs seconds for. */
   async waitFor(dir: string): Promise<void> {
     const busy = this.#running.get(dir);
-    if (busy) await Promise.race([busy.done, new Promise((resolve) => setTimeout(resolve, 1000))]);
+    if (!busy) return;
+    const patience = busy.signal.aborted ? TIDY_MS : ENDING_MS;
+    await Promise.race([busy.done, new Promise((resolve) => setTimeout(resolve, patience).unref())]);
   }
 
   /**
@@ -123,9 +131,10 @@ export class SongExports {
   /** Keeps a folder for this work until it ends. Closing Studio stops the work. */
   hold<T>(dir: string, hooks: JobHooks, work: (hooks: JobHooks) => Promise<T>): Promise<T> {
     const stop = new AbortController();
-    const all = work({ ...hooks, signal: AbortSignal.any([hooks.signal, stop.signal]) });
+    const signal = AbortSignal.any([hooks.signal, stop.signal]);
+    const all = work({ ...hooks, signal });
     const free = () => void this.#running.delete(dir);
-    this.#running.set(dir, { stop, done: all.then(free, free) });
+    this.#running.set(dir, { stop, signal, done: all.then(free, free) });
     return all;
   }
 

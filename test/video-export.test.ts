@@ -252,6 +252,21 @@ describe("an export that ends early", () => {
     expect(String(first) === "old").toBe(step !== "16x9");
   });
 
+  it("starts again at once after a cancel, also when stopping takes a while", async () => {
+    const { app, post, begin, cancel, events } = await setup({ program: support("slow-stop") });
+    const job = await begin({ formats: ["16x9"] });
+    await expect
+      .poll(() => app.jobs.get(job)!.progress, { timeout: 15_000 })
+      .toMatchObject({ done: 1, total: 10 });
+    await cancel(job);
+    const next = await begin({ formats: ["16x9"] });
+    expect(app.jobs.get(job)!.state).toBe("cancelled");
+    // One that nobody cancelled is not waited for.
+    expect((await post()).status).toBe(409);
+    await cancel(next);
+    expect((await events(next)).at(-1)).toMatchObject({ type: "cancelled" });
+  });
+
   it("stops with Studio, and tidies up", async () => {
     const { app, begin, events, built } = await setup({ scene: SCENE.replace("fps: 5", "fps: 60") });
     const job = await begin();
