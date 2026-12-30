@@ -30,7 +30,6 @@
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
     "ci": "node scripts/pre-push.mjs --now",
-    "prepare": "lefthook install",
     "prepack": "npm run build"
   },
   "dependencies": {

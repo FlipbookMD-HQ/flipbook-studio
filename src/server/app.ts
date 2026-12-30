@@ -19,6 +19,7 @@ import {
   ExportVideoRequestSchema,
   SaveSongRequestSchema,
   SaveVideoRequestSchema,
+  SendVideoRequestSchema,
   CreateTeamUserRequestSchema,
   CSRF_HEADER,
   DeckAccessRuleSchema,
@@ -133,6 +134,7 @@ import {
   videoDraftKey,
   videoFile,
 } from "./videos.js";
+import { clearKept, keepFolder, sendVideo, videosToSend } from "./send-video.js";
 import { SongExports } from "./song-exports.js";
 import { VideoExports } from "./video-exports.js";
 import { checkSize, createWorkspaceSong, draftKey, findSong, saveSong, songDetail } from "./songs.js";
@@ -310,7 +312,7 @@ export function createApp(options: AppOptions) {
   void songDrafts.sweep().catch(() => {});
   const videoDrafts = options.videoDrafts ?? new VideoDraftStore(path.join(configDir(), "video-drafts"));
   void videoDrafts.sweep().catch(() => {});
-  const journal = new DeckJournal();
+  const journal = new DeckJournal(keepFolder(options.workspace));
   const kitJournal = new KitJournal();
   // US-23: version history. Git is checked once, at startup.
   const git = options.git ?? new GitRunner();
@@ -1166,6 +1168,19 @@ export function createApp(options: AppOptions) {
     const job = await videoExports.start(options.workspace, id, request, jobs);
     return c.json({ jobId: job.id }, 202);
   });
+  // US-74: puts a finished video in a deck. It needs access to both.
+  api.get("/videos/:id/send", async (c) => {
+    const id = c.req.param("id");
+    await requireDeckAccess(c, id);
+    return c.json(await videosToSend(options.workspace, id));
+  });
+  api.post("/videos/:id/send", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    const request = SendVideoRequestSchema.parse(await jsonBody(c));
+    await requireDeckAccess(c, request.deckId);
+    return c.json(await sendVideo(options.workspace, id, request, journal, actorKey(c), log), 201);
+  });
   // US-20: duplicate a deck beside itself.
   api.post("/decks/:id/duplicate", requireEditor, async (c) => {
     await requireDeckAccess(c, c.req.param("id")!);
@@ -1627,6 +1642,8 @@ export function createApp(options: AppOptions) {
     jobs.cancelAll();
     presentEvents.closeAll();
     await Promise.all([players.closeAll(), songExports.close()]);
+    // Undo ends with Studio, so what it kept is of no use any more.
+    await clearKept(options.workspace);
   };
   return Object.assign(app, { shutdown, players, jobs, git, presentEvents });
 }

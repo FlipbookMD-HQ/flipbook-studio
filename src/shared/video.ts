@@ -61,3 +61,10 @@ export function tooLargeFile(kind: VideoFileKind, bytes: number): string | null 
   const what = kind === "image" ? "A picture" : "A character";
   return `${what} can have at most ${limit} MB. This file has ${Math.ceil(bytes / MB)} MB.`;
 }
+
+/** US-74: whether a file of a deck is this video, sent earlier. `name` is its name in a deck. */
+export function isSentVideo(path: string, name: string): boolean {
+  const stem = name.replace(/\.mp4$/, "");
+  const file = path.replace(/^assets\//, "");
+  return file.startsWith(stem) && /^(?:-[1-9]\d*)?\.mp4$/.test(file.slice(stem.length));
+}

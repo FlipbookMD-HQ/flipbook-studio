@@ -144,6 +144,7 @@ export class VideoExports {
 
   /** POST /api/videos/:id/exports. Exports the saved versions with these fingerprints, and no others. */
   async start(root: string, id: string, request: ExportVideoRequest, jobs: JobRegistry): Promise<ExportJob> {
+    const since = new Date();
     const video = await videoForExport(root, id, request);
     const [missing] = await this.missing();
     if (missing) {
@@ -166,7 +167,7 @@ export class VideoExports {
       1,
       (hooks) =>
         this.songs
-          .hold(dir, hooks, (hooks) => this.#export(video, { ...request, formats }, dir, shown, hooks))
+          .hold(dir, hooks, (hooks) => this.#export(video, { ...request, formats, since }, dir, shown, hooks))
           .finally(() => this.#active--),
       (error) => {
         if (error instanceof StudioError) return error.toJSON();
@@ -179,7 +180,11 @@ export class VideoExports {
 
   async #export(
     video: ReadyVideo,
-    { formats, quality }: { formats: VideoFormat[]; quality: ExportVideoRequest["quality"] },
+    {
+      formats,
+      quality,
+      since,
+    }: { formats: VideoFormat[]; quality: ExportVideoRequest["quality"]; since: Date },
     dir: string,
     shown: string,
     hooks: JobHooks,
@@ -225,6 +230,8 @@ export class VideoExports {
       for (const format of formats) {
         const name = `${path.basename(video.scene.file, ".scene.yml")}-${format}.mp4`;
         try {
+          // US-74: its date tells which version of the project it shows, also after a change meanwhile.
+          await fs.utimes(path.join(videos, name), since, since);
           await fs.rename(path.join(videos, name), path.join(dir, name));
           files.push(`${shown}/${name}`);
           done.add(format);

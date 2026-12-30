@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -11,6 +12,7 @@ import {
 } from "@flipbook-md/core";
 import type { History, KitKind } from "../shared/api.js";
 import { StudioError } from "./errors.js";
+import { resolveInside } from "./paths.js";
 import { TMP_DIR, type DeckEntry } from "./workspace.js";
 
 // US-17 (tech-spec D21): an in-memory change journal per deck. Each deck write snapshots the
@@ -21,6 +23,8 @@ export const MAX_STEPS = 50;
 export const MAX_JOURNAL_BYTES = 64 * 1024 * 1024;
 /** Files larger than this are never snapshotted (and so never restored). */
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
+/** What large files may take on the disk for undo, for each deck and person. */
+const MAX_KEPT_BYTES = 1024 * 1024 * 1024;
 /** Folders inside a deck that are never part of its history. */
 export const SKIP_DIRS = new Set(["node_modules", "exports", "dist", TMP_DIR]);
 
@@ -32,9 +36,24 @@ export interface FileChange {
   before: Bytes;
   after: Bytes;
 }
+/**
+ * US-74: a file that is too large for the memory, such as a video. Its other version waits in a
+ * folder of the workspace, so that undo and redo only exchange the two.
+ */
+interface LargeChange {
+  path: string;
+  /** Fingerprints before and after the step. Null: there was no file. */
+  before: string | null;
+  after: string | null;
+  /** The version that the deck does not have now. Null: there is none. */
+  kept: string | null;
+  /** Its size. */
+  bytes: number;
+}
 export interface Step {
   label: string;
   files: FileChange[];
+  large?: LargeChange;
 }
 type Snapshot = Map<string, Buffer>;
 interface Cached {
@@ -48,6 +67,39 @@ const sizeOf = (step: Step) =>
   step.files.reduce((sum, file) => sum + (file.before?.length ?? 0) + (file.after?.length ?? 0), 0);
 const sameBytes = (a: Bytes, b: Bytes) => (a === null || b === null ? a === b : a.equals(b));
 const hashOf = (bytes: Bytes) => (bytes ? hashBytes(bytes) : null);
+
+const keptBytes = (step: Step) => (step.large?.kept ? step.large.bytes : 0);
+const hashOfFile = async (file: string) => hashOf(await fs.readFile(file).catch(() => null));
+
+/** Removes the kept files of steps that nobody can undo or redo any more. */
+function forget(steps: readonly Step[]): void {
+  for (const { large } of steps) if (large?.kept) void fs.rm(large.kept, { force: true }).catch(() => {});
+}
+
+/**
+ * Puts `incoming` in the place of `live` (null: nothing), and moves what was there into `folder`.
+ * The deck never has half a file. Returns where the earlier file is, if there was one.
+ */
+async function exchange(live: string, incoming: string | null, folder: string): Promise<string | null> {
+  const stat = await fs.lstat(live).catch(() => null);
+  if (stat && !stat.isFile())
+    throw new StudioError(409, "FILE_CONFLICT", `${path.basename(live)} is not a file any more.`);
+  const out = stat && path.join(folder, crypto.randomUUID());
+  if (out) {
+    await fs.mkdir(folder, { recursive: true });
+    if (incoming) await fs.copyFile(live, out, fs.constants.COPYFILE_FICLONE);
+    else await fs.rename(live, out);
+  }
+  if (incoming) {
+    try {
+      await fs.rename(incoming, live);
+    } catch (error) {
+      if (out) await fs.rm(out, { force: true });
+      throw error;
+    }
+  }
+  return out;
+}
 
 /** Where a deck's journaled files live, and which of them belong to it. */
 export function journalRoot(deck: DeckEntry): string {
@@ -86,6 +138,9 @@ export class DeckJournal {
   private entries = new Map<string, DeckHistory>();
   /** Serializes all journaled writes, undos and redos on a given deck across all actors. */
   private queues = new Map<string, Promise<unknown>>();
+
+  /** `keepIn` is a folder on the disk of the decks, for large files that undo can bring back. */
+  constructor(private readonly keepIn: string | null = null) {}
 
   private entry(deck: DeckEntry, actorKey = "solo"): DeckHistory {
     const key = `${actorKey}\0${deck.relative}`;
@@ -153,25 +208,45 @@ export class DeckJournal {
   }
 
   /** Records the files that differ between two snapshots as one step; clears redo. */
-  record(deck: DeckEntry, label: string, before: Snapshot, after: Snapshot, actorKey = "solo"): void {
+  record(
+    deck: DeckEntry,
+    label: string,
+    before: Snapshot,
+    after: Snapshot,
+    actorKey = "solo",
+    large?: LargeChange,
+  ): void {
     const files: FileChange[] = [];
     for (const relative of new Set([...before.keys(), ...after.keys()])) {
+      if (relative.split(path.sep).join("/") === large?.path) continue;
       const a = before.get(relative) ?? null;
       const b = after.get(relative) ?? null;
       if (!sameBytes(a, b)) files.push({ path: relative, before: a, after: b });
     }
-    if (!files.length) return;
+    if (!files.length && !large) return;
     const entry = this.entry(deck, actorKey);
+    forget(entry.redo);
     entry.redo = [];
-    const step = { label, files: files.sort((x, y) => x.path.localeCompare(y.path)) };
+    const step: Step = {
+      label,
+      files: files.sort((x, y) => x.path.localeCompare(y.path)),
+      ...(large ? { large } : {}),
+    };
     if (sizeOf(step) > MAX_JOURNAL_BYTES) {
       // Too big to keep: clear history so an undo can never skip over this change.
+      forget([...entry.undo, step]);
       entry.undo = [];
       return;
     }
     entry.undo.push(step);
     let total = entry.undo.reduce((sum, item) => sum + sizeOf(item), 0);
-    while (entry.undo.length > MAX_STEPS || total > MAX_JOURNAL_BYTES) total -= sizeOf(entry.undo.shift()!);
+    let kept = entry.undo.reduce((sum, item) => sum + keptBytes(item), 0);
+    while (entry.undo.length > MAX_STEPS || total > MAX_JOURNAL_BYTES || kept > MAX_KEPT_BYTES) {
+      const old = entry.undo.shift()!;
+      total -= sizeOf(old);
+      kept -= keptBytes(old);
+      forget([old]);
+    }
   }
 
   /**
@@ -192,6 +267,48 @@ export class DeckJournal {
         return result;
       } finally {
         this.record(deck, label(result), before, await this.snapshot(deck, actorKey), actorKey);
+      }
+    });
+  }
+
+  /**
+   * US-74: puts the file `source` (which it takes) at `file` in the deck, then runs `run`. Both are
+   * one step. When `run` fails, the deck gets back the file that it had.
+   */
+  withFile<T>(
+    deck: DeckEntry,
+    label: string,
+    plan: () => Promise<{ file: string; source: string; run: () => Promise<T> }>,
+    actorKey = "solo",
+  ): Promise<T> {
+    const folder = this.keepIn;
+    if (!folder) throw new Error("This journal has no folder for large files.");
+    return this.serial(deck, async () => {
+      const { file, source, run } = await plan();
+      const root = journalRoot(deck);
+      const dir = await resolveInside(root, path.posix.dirname(file));
+      const live = path.join(dir, path.posix.basename(file));
+      const before = await this.snapshot(deck, actorKey);
+      const [beforeHash, afterHash] = [await hashOfFile(live), await hashOfFile(source)];
+      const made = await fs.mkdir(dir, { recursive: true });
+      let large: LargeChange | undefined;
+      try {
+        const kept = await exchange(live, source, folder);
+        try {
+          const result = await run();
+          const bytes = kept ? (await fs.stat(kept)).size : 0;
+          if (beforeHash !== afterHash)
+            large = { path: file, before: beforeHash, after: afterHash, kept, bytes };
+          else if (kept) await fs.rm(kept, { force: true });
+          return result;
+        } catch (error) {
+          const failed = await exchange(live, kept, folder);
+          if (failed) await fs.rm(failed, { force: true });
+          throw error;
+        }
+      } finally {
+        if (made && !large) await fs.rmdir(dir).catch(() => {});
+        this.record(deck, label, before, await this.snapshot(deck, actorKey), actorKey, large);
       }
     });
   }
@@ -224,6 +341,12 @@ export class DeckJournal {
       const expected = direction === "undo" ? file.after : file.before;
       if (hashOf(await current(file.path)) !== hashOf(expected)) changed.push(file.path);
     }
+    const { large } = step;
+    const live =
+      large &&
+      path.join(await resolveInside(root, path.posix.dirname(large.path)), path.posix.basename(large.path));
+    if (large && (await hashOfFile(live!)) !== (direction === "undo" ? large.after : large.before))
+      changed.push(large.path);
     if (changed.length) {
       const origin = actorKey === "solo" ? "outside Studio" : "since your last edit";
       throw new StudioError(
@@ -233,12 +356,24 @@ export class DeckJournal {
         { details: { files: changed } },
       );
     }
-    await writeChanges(
-      root,
-      step.files.map((file) =>
-        direction === "undo" ? { path: file.path, before: file.after, after: file.before } : file,
-      ),
-    );
+    const swap = async () => {
+      if (!large) return;
+      await fs.mkdir(path.dirname(live!), { recursive: true });
+      large.kept = await exchange(live!, large.kept, this.keepIn!);
+      large.bytes = large.kept ? (await fs.stat(large.kept)).size : 0;
+    };
+    await swap();
+    try {
+      await writeChanges(
+        root,
+        step.files.map((file) =>
+          direction === "undo" ? { path: file.path, before: file.after, after: file.before } : file,
+        ),
+      );
+    } catch (error) {
+      await swap();
+      throw error;
+    }
     from.pop();
     to.push(step);
     return entry.history();
