@@ -1,5 +1,6 @@
 import type { Part, Score } from "@flipbook-md/score/browser";
 import { removeFromSong, setInSong, type SongValue, valueAt } from "./edit";
+import { clockOf } from "./tempo";
 
 // US-65: where a part plays. Every change gives a new list, or the same one when there is no room.
 
@@ -14,18 +15,8 @@ export type Edge = "from" | "to";
 /** The last beat that a block can reach: whole, also when the song stops in the middle of a beat. */
 export const lastBeat = (endBeat: number) => Math.max(1, Math.ceil(endBeat - 1e-6));
 
-/** The beat where a song ends, for as long as the engine has not said it exactly. */
-export function guessEnd({ tempo, duration }: Score): number {
-  let time = 0;
-  for (const [i, { beat, bpm }] of tempo.entries()) {
-    const next = tempo[i + 1];
-    const speed = next?.curve === "linear" ? (bpm + next.bpm) / 2 : bpm;
-    const length = next ? ((next.beat - beat) * 60) / speed : Infinity;
-    if (time + length >= duration) return beat + ((duration - time) * speed) / 60;
-    time += length;
-  }
-  return 0;
-}
+/** The beat where a song ends, for as long as the engine has not said it. */
+export const guessEnd = ({ tempo, duration }: Score): number => clockOf(tempo).beatAt(duration);
 
 export const blocksOf = ({ from, to, blocks }: Part): Block[] => blocks ?? [{ from, to: to ?? null }];
 

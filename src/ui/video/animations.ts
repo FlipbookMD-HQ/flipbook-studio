@@ -286,16 +286,22 @@ export const nearestBeat = (beats: readonly number[], time: number): number =>
     beats[0] ?? time,
   );
 
-export const hasKeys = (scene: Scene): boolean => scene.animations.some(({ source }) => source === "keys");
+/** Whether a new time for every keyframe would move one of them. */
+export const wouldMoveKeys = (scene: Scene, timeFor: (time: number) => number): boolean =>
+  scene.animations.some(
+    (animation) =>
+      animation.source === "keys" &&
+      animation.keys.some(({ time }) => Math.abs(roundTime(timeFor(time)) - roundTime(time)) > 1e-6),
+  );
 /** Moves every keyframe along with the beats, after a change of the tempo. */
-export function stretchKeys(text: string, by: number): string {
+export function moveAllKeys(text: string, timeFor: (time: number) => number): string {
   for (const [index, { keys }] of animationsIn(text).entries()) {
     if (!Array.isArray(keys)) continue;
     for (const [i, key] of keys.entries())
       text = setInSong(
         text,
         ["animations", index, "keys", i, "time"],
-        roundTime((key as unknown as Key).time * by),
+        roundTime(timeFor((key as unknown as Key).time)),
       );
   }
   return text;

@@ -347,3 +347,20 @@ test("a new tempo offers to move the keyframes with the beats, as one step", asy
   await expect(offer).toHaveCount(0);
   expect((await save(page)).animations[0].keys.map(({ time }: { time: number }) => time)).toEqual([0, 4]);
 });
+
+test("a tempo line offers to move the keyframes too", async ({ page }) => {
+  await open(page, SCENE + KEYS);
+  await page.getByRole("button", { name: "Song", exact: true }).click();
+  const offer = page.getByTestId("tempo-offer");
+  await page.getByRole("button", { name: "Add a tempo change" }).click();
+  const tempo = page.getByTestId("tempo-fields");
+  // It is the same speed at first, so nothing moved.
+  await expect(tempo).toBeVisible();
+  await expect(offer).toHaveCount(0);
+  await tempo.getByLabel("Beats per minute", { exact: true }).fill("240");
+  await page.keyboard.press("Enter");
+  await expect(offer).toContainText("The tempo of the song changed.");
+  await offer.getByRole("button", { name: "Move them with the beats" }).click();
+  // Two seconds at 120, and the rest twice as fast.
+  expect((await save(page)).animations[0].keys.map(({ time }: { time: number }) => time)).toEqual([0, 3]);
+});

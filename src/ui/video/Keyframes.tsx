@@ -18,7 +18,7 @@ import {
   setKey,
   valueOfKeys,
 } from "./animations";
-import type { ProjectDocument } from "./document";
+import type { NewTempo, ProjectDocument } from "./document";
 import { nodeOf } from "./placement";
 import { ValueFields } from "./ValueFields";
 
@@ -310,12 +310,15 @@ function Lanes({
 }
 
 /** After a change of the tempo, the keyframes stand beside other beats. */
-export function TempoOffer({ doc, from, to }: { doc: ProjectDocument; from: number; to: number }) {
+export function TempoOffer({ doc, from, to }: NewTempo & { doc: ProjectDocument }) {
+  const isSteady = from.length === 1 && to.length === 1;
   const [refused, setRefused] = useState<string | null>(null);
   return (
     <div className="scene-problem" role="status" data-testid="tempo-offer">
-      The tempo changed from {from} to {to}. The keyframes of the scene kept their seconds, so they are on
-      other beats now.{" "}
+      {isSteady
+        ? `The tempo changed from ${from[0]!.bpm} to ${to[0]!.bpm}.`
+        : "The tempo of the song changed."}{" "}
+      The keyframes of the scene kept their seconds, so some are on other beats now.{" "}
       <button type="button" onClick={() => setRefused(doc.moveKeysAlong())}>
         Move them with the beats
       </button>{" "}

@@ -11,7 +11,7 @@ A song in Studio is a set of rules. You choose how a part moves and how it sound
 
 You get a song that already plays, with three parts: a kick, a bass and a lead. Press **Play**. It can keep playing while you change things, and each change is heard a moment later.
 
-At the top you can change the **Tempo**, the **Scale**, the length (up to 300 seconds) and the **Seed**. Another seed gives other notes from the same rules.
+At the top you can change the **Tempo**, the **Scale**, the length (up to 300 seconds) and the **Seed**. Another seed gives other notes from the same rules. To make the song faster or slower on the way, use the tempo line at the top of the timeline.
 
 ## 2. Change the rules
 

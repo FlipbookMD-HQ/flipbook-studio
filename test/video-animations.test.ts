@@ -192,7 +192,7 @@ describe("keyframes", () => {
     const before = doc.getState().texts;
     const faster = () => doc.editSong((text) => text.replace("bpm: 120", "bpm: 240"));
     expect(faster()).toBeNull();
-    expect(doc.getState().newTempo).toEqual({ from: 120, to: 240 });
+    expect(doc.getState().newTempo).toMatchObject({ from: [{ bpm: 120 }], to: [{ bpm: 240 }] });
     expect(doc.getState().texts.scene).toBe(KEYS);
     expect(doc.moveKeysAlong()).toBeNull();
     expect(doc.getState().newTempo).toBeNull();
@@ -217,5 +217,22 @@ describe("keyframes", () => {
     const without = open(NODES, SONG);
     without.editSong((text) => text.replace("bpm: 120", "bpm: 90"));
     expect(without.getState().newTempo).toBeNull();
+  });
+  it("moves along with a tempo line, after all of its steps", () => {
+    const doc = open(KEYS, SONG);
+    const line = (tempo: string) =>
+      doc.editSong((text) => text.replace(/tempo: .*/, `tempo: [{ beat: 0, bpm: 120 }${tempo}]`));
+    // A point that changes nothing yet, or only after the last keyframe, asks nothing.
+    expect(line(", { beat: 2, bpm: 120 }")).toBeNull();
+    expect(doc.getState().newTempo).toBeNull();
+    line(", { beat: 7, bpm: 60 }");
+    expect(doc.getState().newTempo).toBeNull();
+    line(", { beat: 4, bpm: 120 }");
+    line(", { beat: 4, bpm: 60 }");
+    expect(doc.getState().newTempo).not.toBeNull();
+    line(", { beat: 4, bpm: 240 }");
+    // The last keyframe was on beat 6: two seconds, and then two beats of a quarter of a second.
+    expect(doc.moveKeysAlong()).toBeNull();
+    expect(doc.getState().texts.scene).toBe(KEYS.replace("time: 3", "time: 2.5"));
   });
 });

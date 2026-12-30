@@ -15,9 +15,13 @@ import { NumberField, TextField } from "./fields";
 import { addPart, copyPart, freeId, removePart, renamePart } from "./parts";
 import { placeOf } from "./Pattern";
 import { beatsOf, type Player, timeAt } from "./player";
+import { addPoint, bpmAt, freeBeat, rangeOf, removePoint, setPoint, type TempoRange } from "./tempo";
+import { describePoint, heightOf, TEMPO, type TempoEdits, TempoFields, TempoPoints } from "./TempoLine";
 
 /** Pixels. The styles use the same sizes. */
 const RULER = 26;
+/** US-83: the parts start below the ruler and the tempo line. */
+const TOP = RULER + TEMPO;
 const TRACK = 52;
 const HANDLE = 8;
 /** The widest beat. */
@@ -65,6 +69,45 @@ export function Timeline({
   const [refused, setRefused] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const [asking, setAsking] = useState(false);
+
+  /** The chosen tempo, if any. */
+  const [tempoAt, setTempoAt] = useState<number | null>(null);
+  const point = tempoAt !== null && tempoAt < score.tempo.length ? tempoAt : null;
+  const sayTempo = (i: number) => setSaid(describePoint(doc.score.tempo, i, doc.score.beatsPerBar));
+  const tempo: TempoEdits = {
+    set(i, change, step) {
+      const problem = doc.edit((text, score) => setPoint(text, score.tempo, i, change), step ?? null);
+      setRefused(problem);
+      if (!problem) sayTempo(i);
+      return problem;
+    },
+    remove(i) {
+      const problem = doc.edit((text) => removePoint(text, i));
+      setRefused(problem);
+      if (problem) return problem;
+      setTempoAt(i - 1);
+      sayTempo(i - 1);
+      return null;
+    },
+    refuse: setRefused,
+  };
+  function addTempo(wanted: number) {
+    const beat = freeBeat(score.tempo, wanted, beatsPerBar, last);
+    if (beat === null)
+      return setRefused(
+        "There is no room for a tempo change from there on. Move the marker to an earlier beat.",
+      );
+    let index = 0;
+    const problem = doc.edit((text, { tempo }) => {
+      const added = addPoint(text, tempo, beat);
+      index = added.index;
+      return added.text;
+    });
+    setRefused(problem);
+    if (problem) return;
+    setTempoAt(index);
+    sayTempo(index);
+  }
 
   const describe = (id: string, all: arrange.Block[], i: number) => {
     const { from, to } = all[i]!;
@@ -151,6 +194,9 @@ export function Timeline({
       <Tracks
         {...{ score, index, last, endBeat, player, readOnly, choose, onKeyDown, describe }}
         chosen={at}
+        {...{ tempo, point }}
+        onPoint={setTempoAt}
+        onAddTempo={addTempo}
         onDrag={change}
         onAdd={(p, beat) => {
           if (beat >= last) return;
@@ -167,6 +213,7 @@ export function Timeline({
           {refused}
         </p>
       ) : null}
+      {point === null ? null : <TempoFields {...{ score, readOnly }} index={point} edits={tempo} />}
       <fieldset className="song-settings" disabled={readOnly}>
         <legend>
           {part.id}, block {at + 1} of {blocks.length}
@@ -243,6 +290,14 @@ export function Timeline({
           </small>
         </div>
       </fieldset>
+      <details>
+        <summary>Keys for a tempo</summary>
+        <p className="muted">
+          Up and Down make it faster or slower by one, and with Shift by ten. Left and Right move it by a
+          beat, and with Shift by a bar. Delete removes it. With the mouse, drag it up, down or sideways, and
+          double-click an empty place on the line to add one.
+        </p>
+      </details>
       <details>
         <summary>Keys for a block</summary>
         <p className="muted">
@@ -328,6 +383,10 @@ function Tracks({
   onDrag,
   onAdd,
   describe,
+  tempo,
+  point,
+  onPoint,
+  onAddTempo,
 }: {
   score: Score;
   index: number;
@@ -342,6 +401,11 @@ function Tracks({
   onDrag: (part: number, blocks: arrange.Block[], block: number, drag: string) => void;
   onAdd: (part: number, beat: number) => void;
   describe: (id: string, blocks: arrange.Block[], index: number) => string;
+  tempo: TempoEdits;
+  /** The chosen tempo. */
+  point: number | null;
+  onPoint: (i: number) => void;
+  onAddTempo: (beat: number) => void;
 }) {
   const { parts, beatsPerBar } = score;
   const view = useRef<HTMLDivElement>(null);
@@ -355,15 +419,19 @@ function Tracks({
     return () => observer.disconnect();
   }, []);
   // A block can lie past the end after the song got shorter. It must stay within reach.
-  const shown = Math.max(
+  const all = Math.max(
     last,
     ...parts.flatMap((part) => arrange.blocksOf(part).map((b) => b.to ?? b.from + 1)),
+    score.tempo.at(-1)!.beat + 1,
   );
+  /** US-83: another tempo gives the song more or fewer beats. The sizes wait for the end of a drag. */
+  const [held, setHeld] = useState<{ shown: number; range: TempoRange } | null>(null);
+  const { shown, range } = held ?? { shown: all, range: rangeOf(score.tempo) };
   const fit = Math.max(1, room) / shown;
   const mostZoom = Math.max(1, MOST_ZOOM / fit);
   const size = fit * Math.min(zoom, mostZoom);
   const width = shown * size;
-  const height = RULER + parts.length * TRACK;
+  const height = TOP + parts.length * TRACK;
 
   /** Zooms around the marker when it is in view, and else around the middle. */
   const [center, setCenter] = useState<{ beat: number; x: number } | null>(null);
@@ -432,26 +500,45 @@ function Tracks({
         <button type="button" disabled={zoom <= 1} onClick={() => zoomTo(1)}>
           Whole song
         </button>
+        {readOnly ? null : (
+          <button
+            type="button"
+            onClick={() => {
+              const { sound } = player;
+              onAddTempo(sound ? Math.round(beatsOf(sound)(player.position)) : 0);
+            }}
+          >
+            Add a tempo change
+          </button>
+        )}
       </div>
       <div className="tracks">
-        <ul className="track-names" aria-label="Parts">
-          {parts.map((part, p) => (
-            <li key={part.id} data-testid="song-part">
-              <button
-                type="button"
-                className="part-button"
-                aria-pressed={p === index}
-                onClick={() => choose(p, 0)}
-              >
-                <strong>{part.id}</strong>
-                <span className="muted">
-                  {part.sound}
-                  {part.mute ? " · muted" : ""}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="track-names">
+          <div className="tempo-name">
+            <strong>Tempo</strong>
+            <span className="muted">
+              {score.tempo.length === 1 ? score.tempo[0]!.bpm : `${score.tempo.length} tempos`}
+            </span>
+          </div>
+          <ul aria-label="Parts">
+            {parts.map((part, p) => (
+              <li key={part.id} data-testid="song-part">
+                <button
+                  type="button"
+                  className="part-button"
+                  aria-pressed={p === index}
+                  onClick={() => choose(p, 0)}
+                >
+                  <strong>{part.id}</strong>
+                  <span className="muted">
+                    {part.sound}
+                    {part.mute ? " · muted" : ""}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
         {/* It scrolls, so the keyboard has to reach it. */}
         <div ref={view} className="track-view" tabIndex={0} role="group" aria-label="Tracks">
           <div className="track-space" style={{ width, height }}>
@@ -464,6 +551,22 @@ function Tracks({
                 if (sound) player.seek(timeAt(sound, Math.min(endBeat, beatOf(event))));
               }}
             />
+            <div
+              className="tempo-line"
+              data-testid="tempo-line"
+              onDoubleClick={(event) => {
+                if (!(event.target as Element).closest("button") && !readOnly)
+                  onAddTempo(Math.floor(beatOf(event)));
+              }}
+            >
+              <TempoPoints
+                {...{ score, last, range, size, readOnly, beatOf }}
+                chosen={point}
+                edits={tempo}
+                onChoose={onPoint}
+                onHold={(isHeld) => setHeld(isHeld ? { shown, range } : null)}
+              />
+            </div>
             {parts.map((part, p) => {
               const blocks = arrange.blocksOf(part);
               return (
@@ -472,7 +575,7 @@ function Tracks({
                   className="track"
                   data-testid="track"
                   data-chosen={p === index || undefined}
-                  style={{ top: RULER + p * TRACK }}
+                  style={{ top: TOP + p * TRACK }}
                   onDoubleClick={(event) => {
                     if (event.target === event.currentTarget && !readOnly)
                       onAdd(p, Math.floor(beatOf(event)));
@@ -505,8 +608,11 @@ function Tracks({
             {endBeat < shown ? (
               <div className="track-end" style={{ left: endBeat * size, width: (shown - endBeat) * size }} />
             ) : null}
-            <Drawing {...{ view, player, parts, beatsPerBar, shown, size, height, room }} />
-            <Marker {...{ view, player, size }} isDragging={() => drag.current !== null} />
+            <Drawing
+              {...{ view, player, parts, beatsPerBar, shown, size, height, room }}
+              {...{ tempo: score.tempo, low: range.low, high: range.high }}
+            />
+            <Marker {...{ view, player, size }} isDragging={() => drag.current !== null || held !== null} />
           </div>
         </div>
       </div>
@@ -524,6 +630,9 @@ function Drawing({
   size,
   height,
   room,
+  tempo,
+  low,
+  high,
 }: {
   view: React.RefObject<HTMLDivElement | null>;
   player: Player;
@@ -533,6 +642,9 @@ function Drawing({
   size: number;
   height: number;
   room: number;
+  tempo: Score["tempo"];
+  low: number;
+  high: number;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const sound = useSyncExternalStore(player.subscribe, () => player.sound);
@@ -561,6 +673,7 @@ function Drawing({
     const style = getComputedStyle(element);
     const colour = (name: string) => style.getPropertyValue(name).trim();
     const [line, text, muted] = [colour("--border-strong"), colour("--text"), colour("--muted")];
+    const yOf = (bpm: number) => RULER + heightOf(bpm, { low, high });
     let frame = 0;
     const draw = () => {
       const scale = window.devicePixelRatio || 1;
@@ -587,11 +700,40 @@ function Drawing({
         context.fillStyle = muted;
         context.fillText(String(beat / beatsPerBar + 1), x + 4, 16);
       }
+      // US-83: the engine changes a tempo evenly from beat to beat, so a gradual change is a straight line.
+      context.globalAlpha = 1;
+      context.strokeStyle = colour("--accent-strong");
+      context.lineWidth = 2;
+      context.beginPath();
+      // A line far outside the view is not drawn exactly by every browser.
+      const near = (beat: number) => Math.max(first - 1, Math.min(end + 1, beat));
+      for (const [i, { beat, bpm }] of tempo.entries()) {
+        const next = tempo[i + 1];
+        const to = next?.beat ?? shown;
+        if (to < first - 1 || beat > end + 1) continue;
+        context.moveTo(near(beat) * size - left, yOf(bpmAt(tempo, near(beat))));
+        const last = next?.curve === "linear" ? next.bpm : bpm;
+        const share = (near(to) - beat) / (to - beat);
+        context.lineTo(near(to) * size - left, yOf(bpm + (last - bpm) * share));
+        if (next && next.curve === "step") context.lineTo(near(to) * size - left, yOf(next.bpm));
+      }
+      context.stroke();
+      context.fillStyle = muted;
+      for (const [i, { beat, bpm }] of tempo.entries()) {
+        const space = ((tempo[i + 1]?.beat ?? Infinity) - beat) * size;
+        const y = yOf(bpm);
+        if (space > 44)
+          context.fillText(
+            String(bpm),
+            Math.max(8, beat * size) - left + 10,
+            y < RULER + 28 ? y + 16 : y - 8,
+          );
+      }
       context.fillStyle = text;
       for (const note of notes) {
         if (note.to < first || note.from > end) continue;
         context.globalAlpha = note.strength;
-        const y = RULER + note.track * TRACK + 11 + note.place * (TRACK - 26);
+        const y = TOP + note.track * TRACK + 11 + note.place * (TRACK - 26);
         const wide = Math.max(1.5, (note.to - note.from) * size - 1);
         context.fillRect(note.from * size - left, y, wide, 3);
       }
@@ -607,7 +749,7 @@ function Drawing({
       cancelAnimationFrame(frame);
       scroller.removeEventListener("scroll", later);
     };
-  }, [view, notes, beatsPerBar, shown, size, height, room]);
+  }, [view, notes, beatsPerBar, shown, size, height, room, tempo, low, high]);
 
   return (
     <canvas
