@@ -12,6 +12,11 @@ Studio now makes videos that move with your music, from the first idea to the fi
 - **Change the tempo during a song**, with a line on the timeline.
 - **Export** a vertical and a horizontal video with sound. The export goes on when you close the page, and a cancelled one leaves your earlier videos complete.
 
+## Longer songs
+
+- **A song can last up to 300 seconds**, five times as long as before.
+- **Changes are heard sooner,** also a change to every part of a large song.
+
 ## Good to know
 
 - Exporting videos needs ffmpeg and Chromium. Studio shows how to install what is missing.
