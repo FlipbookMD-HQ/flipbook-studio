@@ -1,11 +1,12 @@
 import { type ParsedScene, parseScene, type Scene } from "@flipbook-md/motion/browser";
-import { parseScore, type Score } from "@flipbook-md/score/browser";
+import { parseScore, type Score, type TempoPoint } from "@flipbook-md/score/browser";
 import type { SongIssue, VideoFile } from "../../shared/api";
 import { knownOf } from "../../shared/video";
 import { addSeeds, renamed, SongEdits, type SongState } from "../song/document";
 import { removeFromSong, setInSong, type SongPath, type SongValue } from "../song/edit";
 import { History } from "../song/history";
-import { hasKeys, stretchKeys } from "./animations";
+import { clockOf } from "../song/tempo";
+import { moveAllKeys, wouldMoveKeys } from "./animations";
 
 export type Which = "scene" | "song";
 export interface ProjectTexts {
@@ -27,16 +28,23 @@ export interface ProjectState {
   score: Score | null;
   songIssues: readonly SongIssue[];
   tried: SongState["tried"];
-  /** US-68: the last step changed the tempo, and the keyframes kept their seconds. */
+  /** US-68: the last steps changed the tempo, and the keyframes kept their seconds. */
   newTempo: NewTempo | null;
   canUndo: boolean;
   canRedo: boolean;
 }
 
 export interface NewTempo {
-  from: number;
-  to: number;
+  from: readonly TempoPoint[];
+  to: readonly TempoPoint[];
 }
+/** The time of the same beat, after the tempo changed. */
+const timeAfter = ({ from, to }: NewTempo) => {
+  const [before, after] = [clockOf(from), clockOf(to)];
+  return (time: number) => after.timeAt(before.beatAt(time));
+};
+const sameTempo = (a: readonly TempoPoint[], b: readonly TempoPoint[]) =>
+  JSON.stringify(a) === JSON.stringify(b);
 
 export interface ProjectSource {
   texts: ProjectTexts;
@@ -54,7 +62,6 @@ export class ProjectDocument {
   readonly #names: ProjectSource["names"];
   #files: readonly VideoFile[];
   #newTempo: NewTempo | null = null;
-  #lastDrag: string | null = null;
   #state: ProjectState;
   #listeners = new Set<() => void>();
 
@@ -138,28 +145,23 @@ export class ProjectDocument {
       },
       drag,
     );
-    this.#newTempo = this.#tempoAfter(read, drag);
-    this.#lastDrag = drag;
+    this.#newTempo = this.#tempoAfter(read);
     this.#show(next, read);
     return null;
   }
 
-  #tempoAfter({ score, scene: { scene } }: Read, drag: string | null): NewTempo | null {
+  #tempoAfter({ score, scene: { scene } }: Read): NewTempo | null {
     const before = this.#state.score?.tempo;
-    if (!score || !before || !scene || !hasKeys(scene)) return null;
-    // Several tempos in one song cannot be changed here yet (US-83).
-    if (before.length !== 1 || score.tempo.length !== 1) return null;
-    const isSame = drag !== null && drag === this.#lastDrag;
-    const from = (isSame && this.#newTempo?.from) || before[0]!.bpm;
-    const to = score.tempo[0]!.bpm;
-    return from === to ? null : { from, to };
+    if (!score || !before || !scene || sameTempo(before, score.tempo)) return null;
+    // US-83: a tempo line takes several steps, and the question is about all of them.
+    const change = { from: this.#newTempo?.from ?? before, to: score.tempo };
+    return wouldMoveKeys(scene, timeAfter(change)) ? change : null;
   }
   /** Moves the keyframes along with the beats. This belongs to the step that changed the tempo. */
   moveKeysAlong(): string | null {
     if (!this.#newTempo) return null;
     const { texts } = this.#state;
-    const { from, to } = this.#newTempo;
-    const next = { ...texts, scene: stretchKeys(texts.scene, from / to) };
+    const next = { ...texts, scene: moveAllKeys(texts.scene, timeAfter(this.#newTempo)) };
     const read = this.#read(next);
     if (!read.scene.scene) return read.scene.issues[0]!.hint;
     this.#history.extend((step) => ({ scene: texts.scene, ...step }));

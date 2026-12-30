@@ -113,7 +113,7 @@ export function SongTools({
             <p data-testid="tempo-changes">
               {score.tempo.map((point) => `${point.bpm} from beat ${point.beat}`).join(", ")}
             </p>
-            <small className="hint">This song changes its tempo. Edit it in the song file for now.</small>
+            <small className="hint">This song changes its tempo. Change it on the timeline.</small>
           </div>
         )}
         <NumberField

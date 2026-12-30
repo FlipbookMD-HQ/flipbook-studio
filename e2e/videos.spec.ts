@@ -39,13 +39,15 @@ test("lists a project once, with its song, and opens it", async ({ page }) => {
   await open(page);
   await expect(page.getByTestId("scene-objects")).toContainText("robot");
   await show(page, "Song");
-  await expect(page.getByTestId("song-mixer").or(page.getByLabel("Tempo")).first()).toBeVisible();
+  await expect(
+    page.getByTestId("song-mixer").or(page.getByLabel("Tempo beats per minute")).first(),
+  ).toBeVisible();
   await page.goto(studio.url);
   await expect(page.getByTestId("song-card").filter({ hasText: "My clip" })).toHaveCount(0);
   // An old address of the song leads to the video.
   await page.goto(`${studio.url}songs/${Buffer.from("clip").toString("base64url")}`);
   await expect(page).toHaveURL(/\/videos\/.*show=song/);
-  await expect(page.getByLabel("Tempo")).toBeVisible();
+  await expect(page.getByLabel("Tempo beats per minute")).toBeVisible();
 });
 
 test("creates a video that already works, and asks for another name when it is taken", async ({ page }) => {
@@ -77,7 +79,7 @@ test("saves both files with one history, and leaves other lines alone", async ({
   await expect(state(page)).toHaveText("Saved");
   await page.getByRole("button", { name: "Redo" }).click();
   await page.getByRole("button", { name: "Redo" }).click();
-  await expect(page.getByLabel("Tempo")).toBeVisible();
+  await expect(page.getByLabel("Tempo beats per minute")).toBeVisible();
 
   await page.keyboard.press("ControlOrMeta+s");
   await expect(state(page)).toHaveText("Saved");

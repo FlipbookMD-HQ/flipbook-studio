@@ -24,8 +24,8 @@ test("makes a song from start to export, without a text editor", async ({ page }
   await button("Create song").click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sunrise");
   await expect(page.getByLabel("Position")).toBeEnabled();
-  await page.getByLabel("Tempo").fill("100");
-  await page.getByLabel("Tempo").press("Enter");
+  await page.getByLabel("Tempo beats per minute").fill("100");
+  await page.getByLabel("Tempo beats per minute").press("Enter");
   await button("Play").click();
   await expect(button("Stop")).toBeVisible();
 
@@ -94,7 +94,7 @@ test("makes a song from start to export, without a text editor", async ({ page }
   // Open it again.
   await page.getByRole("link", { name: "Flipbook Studio home" }).click();
   await page.getByTestId("song-card").filter({ hasText: "Sunrise" }).getByRole("link").click();
-  await expect(page.getByLabel("Tempo")).toHaveValue("100");
+  await expect(page.getByLabel("Tempo beats per minute")).toHaveValue("100");
   await expect(strip("lead").getByRole("textbox", { name: "Pan" })).toHaveValue("0.4");
   await expect(page.getByTestId("block")).toHaveCount(4);
 });
