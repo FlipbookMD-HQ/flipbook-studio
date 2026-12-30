@@ -1,4 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
+import type { Format } from "@flipbook-md/motion/browser";
+import type { Tool } from "./camera";
 import type { ProjectDocument } from "./document";
 import { listNodes, type Listed, removeNode, withInside } from "./nodes";
 import type { Problem } from "./ScenePlacing";
@@ -13,6 +15,28 @@ export function useObjects(doc: ProjectDocument, text: string, isValid: boolean)
   /** A group that is only removed after a question. */
   const [asking, setAsking] = useState<Listed[] | null>(null);
   const [fit, setFit] = useState<Fit | null>(null);
+  /** US-91: the formats that a change of a place, a size or the visibility reaches. */
+  const [scope, setScopeNow] = useState<Format | "both">("both");
+  const [tool, setToolNow] = useState<Tool | null>(null);
+  /** The objects that are not seen in a format at this moment. */
+  const [outside, setOutside] = useState<Partial<Record<Format, readonly string[]>>>({});
+  const setScope = useCallback((next: Format | "both") => {
+    setScopeNow(next);
+    setToolNow(null);
+    setMovesWhole(null);
+    explain(null);
+  }, []);
+  const setTool = useCallback((next: Tool | null) => {
+    setToolNow(next);
+    explain(null);
+  }, []);
+  const reportOutside = useCallback(
+    (format: Format, ids: readonly string[]) =>
+      setOutside((before) =>
+        (before[format] ?? []).join() === ids.join() ? before : { ...before, [format]: ids },
+      ),
+    [],
+  );
   // Undo can take the selected object away, and Redo brings it back.
   const selected = nodes.some(({ id }) => id === chosen) ? chosen : null;
 
@@ -45,6 +69,7 @@ export function useObjects(doc: ProjectDocument, text: string, isValid: boolean)
   return {
     ...{ nodes, selected, select, movesWhole, setMovesWhole, problem, explain },
     ...{ asking, setAsking, remove, removeNow, fit, fitNext },
+    ...{ scope, setScope, tool, setTool, outside, reportOutside },
   };
 }
 export type Objects = ReturnType<typeof useObjects>;

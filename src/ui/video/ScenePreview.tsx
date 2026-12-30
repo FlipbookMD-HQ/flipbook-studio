@@ -11,10 +11,12 @@ import type { VideoFile } from "../../shared/api";
 import { videoFileUrl } from "../api";
 import { IssueList } from "../song/Mistakes";
 import type { Player } from "../song/player";
+import { CameraTool } from "./CameraTool";
 import type { ProjectDocument } from "./document";
 import { frameTime, SlowWatch } from "./frames";
 import { type Handles, handlesOf } from "./handles";
 import { moveBy, positionsOf, setField } from "./nodes";
+import { shownIn } from "./ObjectList";
 import { nodeOf, tidy } from "./placement";
 import { type Placing, PlacingHandles, usePlacing } from "./ScenePlacing";
 
@@ -44,6 +46,7 @@ export function ScenePreview({
   player,
   isOld,
   placing,
+  outside,
   fit,
 }: {
   id: string;
@@ -56,15 +59,20 @@ export function ScenePreview({
   isOld: boolean;
   /** US-90: how to change the scene in the picture. Null while it cannot be changed. */
   placing: Placing | null;
+  /** US-91: what is not seen in a format at this moment. */
+  outside: Partial<Record<Format, readonly string[]>>;
   /** A character that was just added. Nobody knows how large it is before it is seen. */
   fit: Fit | null;
 }) {
-  const [show, setShow] = useState<Format | "both">("both");
+  const [wanted, setShow] = useState<Format | "both">("both");
   const [slow, setSlow] = useState(false);
   /** Rises to make both pictures again from the start. */
   const [attempt, setAttempt] = useState(0);
   const [found, setFound] = useState<Found>({});
   const shown = useRef<Shown>(new Map());
+  // A format that is changed is always in view.
+  const scope = placing?.scope ?? "both";
+  const show = wanted === "both" || scope === "both" ? wanted : scope;
   const visible = FORMATS.filter(({ format }) => show === "both" || show === format);
 
   const versions = useMemo(() => new Map(files.map(({ src, version }) => [src, version])), [files]);
@@ -103,6 +111,8 @@ export function ScenePreview({
 
   const choose = (next: Format | "both") => {
     setShow(next);
+    // Who looks at one format changes only that one. The other would change without being seen.
+    if (placing && !placing.readOnly && next !== scope) placing.setScope(next);
     setSlow(false);
   };
   const failed = visible.map(({ format }) => found[format]?.failed).find(Boolean);
@@ -147,6 +157,15 @@ export function ScenePreview({
               />
             ))}
       </div>
+      {placing
+        ? visible.map(({ format, label }) =>
+            outside[format]?.length ? (
+              <p key={format} className="scene-outside muted" data-testid={`outside-${format}`}>
+                Outside the picture in {label}: {outside[format].join(", ")}. Some scenes do this on purpose.
+              </p>
+            ) : null,
+          )
+        : null}
       {isOld ? (
         <p className="muted" role="status">
           This is the scene as it was before the mistake.
@@ -310,6 +329,31 @@ function Picture({
     return () => cancelAnimationFrame(handle);
   }, [stage, node, format, shown, fit, doc]);
 
+  const reportOutside = placing?.reportOutside;
+  useEffect(() => {
+    if (!stage || !reportOutside) return;
+    let seen = "";
+    // It is only a hint, so it does not have to follow every picture.
+    const timer = setInterval(() => {
+      const now = `${shown.current.get(format)?.time} ${loads.current}`;
+      if (now === seen) return;
+      seen = now;
+      const isShown = (node: Scene["nodes"][number] | undefined): boolean =>
+        !node ||
+        (shownIn(scene, node).includes(format) && isShown(scene.nodes.find(({ id }) => id === node.parent)));
+      reportOutside(
+        format,
+        scene.nodes
+          .filter((node) => node.type !== "light" && node.type !== "group" && isShown(node))
+          .filter(({ id }) => stage.boundsOf(id)?.outside)
+          .map(({ id }) => id),
+      );
+    }, 300);
+    return () => clearInterval(timer);
+  }, [stage, scene, format, shown, reportOutside]);
+  const isOnlyHere = placing?.scope === format;
+  const isElsewhere = placing !== null && placing.scope !== "both" && !isOnlyHere;
+
   return (
     <figure
       ref={area}
@@ -328,8 +372,12 @@ function Picture({
           where={name.toLowerCase()}
           handles={handles.at}
           height={handles.height}
-          readOnly={placing.readOnly}
+          readOnly={placing.readOnly || isElsewhere || (isOnlyHere && placing.tool !== null)}
+          isOnlyHere={isOnlyHere}
         />
+      ) : null}
+      {placing?.tool && isOnlyHere && !placing.readOnly ? (
+        <CameraTool {...{ scene, format }} doc={placing.doc} tool={placing.tool} explain={placing.explain} />
       ) : null}
       {ready ? null : <figcaption className="muted">Loading the scene…</figcaption>}
     </figure>

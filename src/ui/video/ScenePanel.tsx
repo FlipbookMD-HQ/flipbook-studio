@@ -6,6 +6,7 @@ import { NumberField } from "../song/fields";
 import { IssueList } from "../song/Mistakes";
 import { valueAt } from "../song/edit";
 import { acceptOf, storeFile } from "./add-file";
+import { CameraPanel } from "./CameraTool";
 import type { ProjectDocument } from "./document";
 import { ColorField, NodeSettings } from "./NodeSettings";
 import {
@@ -20,9 +21,10 @@ import {
   reorderNode,
   setField,
   setVisible,
+  setVisibleIn,
   siblingsOf,
 } from "./nodes";
-import { ObjectList, RemoveGroup } from "./ObjectList";
+import { FORMAT_NAMES, ObjectList, RemoveGroup } from "./ObjectList";
 import type { Objects } from "./objects";
 
 const ADD: {
@@ -79,7 +81,7 @@ export function ScenePanel({
   /** A file was stored. It must be known before the scene can use it. */
   onFile: (file: VideoFile) => void;
 }) {
-  const { nodes, selected, select, remove, fitNext } = objects;
+  const { nodes, selected, select, remove, fitNext, scope, setScope } = objects;
   const used = files.filter(({ src, type }) => type === "timing" || nodes.some((node) => node.src === src));
   const problems = used.flatMap(({ problem }) => problem ?? []);
   const follows = valueAt(text, ["duration"]) === "track";
@@ -196,9 +198,27 @@ export function ScenePanel({
           <IssueList issues={problems} />
         </section>
       ) : null}
+      {readOnly ? null : (
+        <div className="scene-scope" role="group" aria-label="What a change is for">
+          {(["both", "9x16", "16x9"] as const).map((format) => (
+            <button
+              key={format}
+              type="button"
+              aria-pressed={scope === format}
+              onClick={() => setScope(format)}
+            >
+              {format === "both" ? "Both formats" : `Only ${FORMAT_NAMES[format]}`}
+            </button>
+          ))}
+        </div>
+      )}
       <ObjectList
         {...{ scene, objects, readOnly }}
-        onShow={(id, isVisible) => change((text) => setVisible(text, id, isVisible))}
+        onShow={(id, isVisible) =>
+          change((text) =>
+            scope === "both" ? setVisible(text, id, isVisible) : setVisibleIn(text, id, scope, isVisible),
+          )
+        }
         onReorder={reorder}
       />
       {listed && !readOnly ? (
@@ -245,6 +265,7 @@ export function ScenePanel({
           Choose another file for {listed.id}
         </button>
       ) : null}
+      {readOnly ? null : <CameraPanel key={scope} {...{ doc, scene, objects }} />}
       <fieldset className="song-settings" disabled={readOnly}>
         <legend>Scene</legend>
         <NumberField

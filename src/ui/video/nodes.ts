@@ -50,7 +50,7 @@ const indexIn = (nodes: readonly Listed[], id: string) => {
 const pathOf = (text: string, id: string): SongPath => ["nodes", indexIn(listNodes(text), id)];
 
 /** Sets a value, and makes the groups on the way to it. */
-function setDeep(text: string, path: SongPath, value: SongValue): string {
+export function setDeep(text: string, path: SongPath, value: SongValue): string {
   const whole = valueAt(text, []) as unknown as Fields;
   let at: unknown = whole;
   for (let depth = 0; depth < path.length - 1; depth++) {
@@ -88,6 +88,22 @@ export function setVisible(text: string, id: string, isVisible: boolean): string
   for (const format of FORMATS) text = clearLayout(text, format, id, "visible");
   return isVisible ? clearField(text, id, "visible") : setField(text, id, "visible", false);
 }
+
+/** US-91: changes of one format. The other format and the shared values stay as they are. */
+export const moveIn = (text: string, id: string, format: Format, position: readonly number[]): string =>
+  setDeep(text, layoutPath(format, id, "position"), position.map(tidy));
+/** The scale of a format multiplies the shared one. */
+export const scaleIn = (text: string, id: string, format: Format, scale: number): string =>
+  setDeep(text, layoutPath(format, id, "scale"), tidy(scale));
+export function setVisibleIn(text: string, id: string, format: Format, isVisible: boolean): string {
+  const shared = (valueAt(text, pathOf(text, id)) as Fields).visible ?? true;
+  return shared === isVisible
+    ? clearLayout(text, format, id, "visible")
+    : setDeep(text, layoutPath(format, id, "visible"), isVisible);
+}
+/** The object is the same as in the other format again. */
+export const shareLayout = (text: string, id: string, format: Format): string =>
+  removeFromSong(text, ["framing", format, "nodes", id]);
 
 /** Every position that an object has: its own, and one for each format with a layout of its own. */
 export interface Positions {
