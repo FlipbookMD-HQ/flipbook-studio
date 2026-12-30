@@ -36,6 +36,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # US-88: the tests of the export process make real videos.
+      - name: Install ffmpeg and the browser for exports
+        if: matrix.module == 'videos'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          npx playwright install --with-deps chromium
+
       - name: Unit tests
         run: npm test -- --project ${{ matrix.module }}
 

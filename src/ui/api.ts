@@ -9,7 +9,9 @@ import {
   SongDetailSchema,
   AddVideoFileResponseSchema,
   SaveVideoResponseSchema,
+  type ExportVideoRequest,
   VideoDetailSchema,
+  VideoExportsInfoSchema,
   type VideoTexts,
   type PatchDeckRequest,
   DeckComparisonSchema,
@@ -294,6 +296,13 @@ export const addVideoFile = (id: string, file: File) => {
   form.append("file", file);
   return songFetch(`${videoUrl(id)}/files`, AddVideoFileResponseSchema, { method: "POST", body: form });
 };
+/** US-88: starts an export of the saved versions. `followJob` tells how it goes. */
+export const exportVideo = (id: string, request: ExportVideoRequest) =>
+  songFetch(`${videoUrl(id)}/exports`, z.object({ jobId: z.string() }), {
+    method: "POST",
+    body: JSON.stringify(request),
+  });
+export const getVideoExports = (id: string) => songFetch(`${videoUrl(id)}/exports`, VideoExportsInfoSchema);
 export const deleteVideoDraft = (id: string) =>
   songFetch(`${videoUrl(id)}/draft`, z.undefined(), { method: "DELETE" });
 

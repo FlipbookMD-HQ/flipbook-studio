@@ -590,11 +590,31 @@ describe("a team", () => {
     expect(seen.videos.map((video) => video.path)).toEqual(["clip"]);
     expect((await viewer("GET", VIDEO)).status).toBe(200);
     expect((await viewer("GET", VIDEO + file)).status).toBe(200);
+    // US-88: a viewer can follow an export. Studio starts no programs for that.
+    expect(await (await viewer("GET", `${VIDEO}/exports`)).json()).toEqual({ job: null, missing: [] });
+    const wanted = { sceneHash: "a", songHash: "b", formats: ["16x9"], quality: "high" };
+    const running = app.jobs.start(
+      { deckId: idOf("clip"), preset: "high", format: "scene", outputDir: "clip/build" },
+      1,
+      ({ signal }) =>
+        new Promise((resolve) =>
+          signal.addEventListener("abort", () =>
+            resolve({ outputDir: "clip/build", files: [], cancelled: true }),
+          ),
+        ),
+      () => ({ code: "INTERNAL", message: "" }),
+    );
+    expect(await (await viewer("GET", `${VIDEO}/exports`)).json()).toMatchObject({
+      job: { id: running.id, state: "running" },
+    });
+    expect((await viewer("DELETE", `/jobs/${running.id}`)).status).toBe(403);
+    expect(app.jobs.get(running.id)!.state).toBe("running");
     for (const [method, at, body] of [
       ["PUT", VIDEO, mine],
       ["PUT", `${VIDEO}/draft`, mine],
       ["DELETE", `${VIDEO}/draft`],
       ["POST", `${VIDEO}/files`],
+      ["POST", `${VIDEO}/exports`, wanted],
       ["POST", "/videos", { name: "new", title: "New" }],
     ] as const)
       expect((await viewer(method, at, body)).status, `${method} ${at}`).toBe(403);
@@ -607,8 +627,11 @@ describe("a team", () => {
       ["PUT", `${both}/draft`, mine],
       ["DELETE", `${both}/draft`],
       ["POST", `${both}/files`],
+      ["GET", `${both}/exports`],
+      ["POST", `${both}/exports`, wanted],
     ] as const)
       expect((await member(method, at, body)).status, `${method} ${at}`).toBe(403);
+    expect((await member("DELETE", `/jobs/${running.id}`)).status).toBe(200);
     expect((await member("PUT", `${VIDEO}/draft`, mine)).status).toBe(204);
     const draftFor = async (who: typeof member) =>
       ((await (await who("GET", VIDEO)).json()) as VideoDetail).draft;

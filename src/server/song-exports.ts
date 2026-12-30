@@ -18,6 +18,9 @@ const WORKER = new URL(
 /** The steps of an export (see song-export.worker.ts). */
 const [MAKING, CANCELLED] = [0, 2];
 
+/** How long a new export waits for the one before: one that was cancelled, or that may be ending. */
+const [TIDY_MS, ENDING_MS] = [15_000, 1000];
+
 const cancelled = () => new StudioError(409, "CANCELLED", "The export was cancelled.");
 
 /**
@@ -58,7 +61,10 @@ function run(
 
 export class SongExports {
   /** The folders that are being written, and how to stop that. */
-  readonly #running = new Map<string, { stop: AbortController; done: Promise<unknown> }>();
+  readonly #running = new Map<
+    string,
+    { stop: AbortController; signal: AbortSignal; done: Promise<unknown> }
+  >();
 
   constructor(
     private readonly log: (line: string) => void,
@@ -82,40 +88,60 @@ export class SongExports {
     // Songs that are single files share a folder, so each one gets its own place in `build`.
     const shown = song.kind === "project" ? `${song.path}/build` : `build/${song.title}`;
     const dir = await resolveOutputDir(root, shown);
-    // An export that was just cancelled may still be putting the earlier files back.
-    const busy = this.#running.get(dir);
-    if (busy) await Promise.race([busy.done, new Promise((resolve) => setTimeout(resolve, 1000))]);
-    if (this.#running.has(dir)) {
-      throw new StudioError(409, "JOB_RUNNING", "This song is already being exported.", { path: file });
-    }
+    await this.waitFor(dir);
+    this.mustBeFree(dir, file);
     const { score } = song;
     return jobs.start(
       { deckId: id, preset: "song", format: "song", outputDir: shown },
       score.parts.length,
       async (hooks) => {
         try {
-          return { outputDir: shown, ...(await this.#export(score, dir, shown, hooks)) };
+          return {
+            outputDir: shown,
+            ...(await this.hold(dir, hooks, (hooks) => this.write(score, dir, shown, hooks))),
+          };
         } catch (error) {
           if (!hooks.signal.aborted) throw error;
           return { outputDir: shown, files: [], cancelled: true };
         }
       },
-      // `#export` explains every failure.
+      // `write` explains every failure.
       (error) => (error as StudioError).toJSON(),
     );
   }
 
-  async #export(score: Score, dir: string, shown: string, hooks: JobHooks): Promise<SongExport> {
+  /** A cancelled export may still be tidying up, which a slow computer needs seconds for. */
+  async waitFor(dir: string): Promise<void> {
+    const busy = this.#running.get(dir);
+    if (!busy) return;
+    const patience = busy.signal.aborted ? TIDY_MS : ENDING_MS;
+    await Promise.race([busy.done, new Promise((resolve) => setTimeout(resolve, patience).unref())]);
+  }
+
+  /**
+   * US-88: a song and its videos share a folder, so only one of them is exported at a time. Two
+   * requests can wait together, so this comes right before `hold`, with nothing to wait for between.
+   */
+  mustBeFree(dir: string, shown: string): void {
+    if (this.#running.has(dir)) {
+      throw new StudioError(409, "JOB_RUNNING", "This project is already being exported.", { path: shown });
+    }
+  }
+
+  /** Keeps a folder for this work until it ends. Closing Studio stops the work. */
+  hold<T>(dir: string, hooks: JobHooks, work: (hooks: JobHooks) => Promise<T>): Promise<T> {
     const stop = new AbortController();
     const signal = AbortSignal.any([hooks.signal, stop.signal]);
-    const work = run(this.worker, score, dir, { ...hooks, signal });
-    const done = work.then(
-      () => void this.#running.delete(dir),
-      () => void this.#running.delete(dir),
-    );
-    this.#running.set(dir, { stop, done });
+    const all = work({ ...hooks, signal });
+    const free = () => void this.#running.delete(dir);
+    this.#running.set(dir, { stop, signal, done: all.then(free, free) });
+    return all;
+  }
+
+  /** Makes and writes the files. The folder must be held. */
+  async write(score: Score, dir: string, shown: string, hooks: JobHooks): Promise<SongExport> {
     try {
-      const answer = await work;
+      const answer = await run(this.worker, score, dir, hooks);
       if ("issues" in answer) throw this.#explain(answer.issues, dir, shown);
       const files = answer.files.map((name) => `${shown}/${path.basename(name)}`);
       return { files, warnings: answer.warnings };

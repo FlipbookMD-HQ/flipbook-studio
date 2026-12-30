@@ -66,12 +66,6 @@ flipbook score export ~/songs/sunrise
 
 ## Put it in a video
 
-A [Flipbook Motion](https://github.com/FlipbookMD-HQ/flipbook-motion) project has a song of its own. Create one inside the folder that Studio has open:
+A video has a song of its own. In Studio, click **New video**: it starts from an example that already moves with its music. **Song** opens the music, with the same tools as here, and **Scene** opens the picture. Add objects, let them follow the beat, and click **Export videos** for a vertical and a horizontal video with sound.
 
-```sh
-cd ~/songs
-flipbook motion new my-video
-flipbook motion preview my-video
-```
-
-The video's song now appears in Studio too. Change it, click **Export**, and the open preview follows the new music without a restart.
+A video is a [Flipbook Motion](https://github.com/FlipbookMD-HQ/flipbook-motion) project, so `flipbook motion preview` and `flipbook motion export` work with the same folder.
