@@ -138,7 +138,7 @@ test("an object moves, grows and hides in one format, and returns to the shared 
   expect(await pixels(page, "9x16")).toBe(tall);
 });
 
-test("choosing a picture goes on with the change there", async ({ page }) => {
+test("choosing a view goes on with the change there", async ({ page }) => {
   await row(page, "flat").click();
   await scope(page, "Only 9:16");
   // The object is at 0.2 of the height there.
@@ -155,6 +155,24 @@ test("choosing a picture goes on with the change there", async ({ page }) => {
   await scope(page, "Only 9:16");
   await expect(picture(page, "16x9")).toHaveCount(0);
   await expect(picture(page, "9x16").locator("canvas")).toBeVisible();
+});
+
+test("a change while only one format is seen does not reach the other one", async ({ page }) => {
+  const view = page.getByRole("group", { name: "Format" });
+  await row(page, "flat").click();
+  await view.getByRole("button", { name: "Vertical" }).click();
+  await expect(page.getByRole("button", { name: "Only 9:16" })).toHaveAttribute("aria-pressed", "true");
+  await drag(page, handle(page, "corner", "9x16"), "9x16", 0.1, 0.05);
+  await expect(row(page, "flat")).toContainText("differs in 9:16");
+  await view.getByRole("button", { name: "Both formats" }).click();
+  await expect(
+    page.getByRole("group", { name: "What a change is for" }).locator("[aria-pressed='true']"),
+  ).toHaveText("Both formats");
+  await drag(page, handle(page, "corner", "16x9"), "16x9", 0.05, 0.05);
+  const { framing, nodes } = await save(page);
+  expect(Object.keys(framing)).toEqual(["9x16"]);
+  expect(framing["9x16"].nodes.flat.scale).toBeGreaterThan(1.1);
+  expect(nodes[1].size[0]).toBeGreaterThan(0.3);
 });
 
 test("marks what is outside a picture, as a hint", async ({ page }) => {
