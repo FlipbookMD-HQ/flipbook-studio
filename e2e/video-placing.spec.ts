@@ -377,7 +377,7 @@ test("adds a picture and a character from a file, and explains a wrong one", asy
 
   // Two pixels wide and one high.
   const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8J8BAAkCAf8PaoUCAAAAAElFTkSuQmCC",
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8J8BAAf/Af8Bf4mnAAAAAElFTkSuQmCC",
     "base64",
   );
   await choose("Picture…", "My photo.png", png);
