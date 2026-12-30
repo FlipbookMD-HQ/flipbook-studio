@@ -2,7 +2,11 @@ import { defineConfig } from "tsup";
 
 // Builds the server. Runtime dependencies stay external and load from node_modules.
 export default defineConfig({
-  entry: { main: "src/server/main.ts", "song-export.worker": "src/server/song-export.worker.ts" },
+  entry: {
+    main: "src/server/main.ts",
+    "song-export.worker": "src/server/song-export.worker.ts",
+    "video-export.process": "src/server/video-export.process.ts",
+  },
   outDir: "dist/server",
   format: ["esm"],
   platform: "node",

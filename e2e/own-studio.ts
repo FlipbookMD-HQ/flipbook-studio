@@ -4,7 +4,7 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 
 /** A Studio with its own songs, for one spec file that changes them or stops the server. */
-export function ownStudio(port: number) {
+export function ownStudio(port: number, env: NodeJS.ProcessEnv = {}) {
   const url = `http://127.0.0.1:${port}/`;
   const workspace = path.resolve(`.e2e-songs-${port}`);
   const config = path.resolve(".e2e-config", String(port));
@@ -14,7 +14,14 @@ export function ownStudio(port: number) {
     server = spawn(
       process.execPath,
       ["bin/flipbook-studio.js", workspace, "--no-open", "--port", String(port)],
-      { env: { ...process.env, FLIPBOOK_HOME: "fixtures/library", FLIPBOOK_STUDIO_CONFIG_DIR: config } },
+      {
+        env: {
+          ...process.env,
+          FLIPBOOK_HOME: "fixtures/library",
+          FLIPBOOK_STUDIO_CONFIG_DIR: config,
+          ...env,
+        },
+      },
     );
     const answers = () =>
       fetch(url)

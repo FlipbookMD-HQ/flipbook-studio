@@ -3,13 +3,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FileConflictError, atomicWrite, hashBytes } from "@flipbook-md/core";
 import { createSong, findScore, ScoreError } from "@flipbook-md/score";
-import { createEngine, type Engine, type Issue } from "@flipbook-md/score/browser";
+import { createEngine, type Engine } from "@flipbook-md/score/browser";
 import { parse as parseYaml } from "yaml";
 import {
   type ApiError,
   type CreateSongRequest,
   SONG_MAX_BYTES,
   type SongDetail,
+  type SongIssue,
   type SongSummary,
 } from "../shared/api.js";
 import { StudioError } from "./errors.js";
@@ -126,7 +127,7 @@ export async function findSong(root: string, id: string): Promise<SongEntry> {
 }
 
 /** The first problem, as one error. All of them are in its details. */
-export function invalidSong(issues: Issue[]): StudioError {
+export function invalidSong(issues: readonly SongIssue[]): StudioError {
   const [first] = issues;
   return new StudioError(422, "SONG_INVALID", first?.message ?? "The song has a mistake.", {
     ...(first?.file ? { path: first.file } : {}),

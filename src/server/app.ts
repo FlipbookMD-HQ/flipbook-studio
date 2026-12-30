@@ -16,6 +16,7 @@ import {
   CreateSongRequestSchema,
   CreateVideoRequestSchema,
   ExportSongRequestSchema,
+  ExportVideoRequestSchema,
   SaveSongRequestSchema,
   SaveVideoRequestSchema,
   CreateTeamUserRequestSchema,
@@ -126,12 +127,14 @@ import {
   addVideoFile,
   checkTexts,
   createVideo,
+  findVideo,
   saveVideo,
   videoDetail,
   videoDraftKey,
   videoFile,
 } from "./videos.js";
 import { SongExports } from "./song-exports.js";
+import { VideoExports } from "./video-exports.js";
 import { checkSize, createWorkspaceSong, draftKey, findSong, saveSong, songDetail } from "./songs.js";
 import { importSource } from "./import.js";
 import { SourceStore } from "./sources.js";
@@ -229,6 +232,8 @@ export interface AppOptions {
   videoDrafts?: VideoDraftStore;
   /** US-73: test seam for exporting songs. */
   songExports?: SongExports;
+  /** US-88: test seam for exporting videos. */
+  videoExports?: VideoExports;
 }
 
 export type Env = {
@@ -301,6 +306,7 @@ export function createApp(options: AppOptions) {
   const chats = new ChatSessionStore();
   const songDrafts = options.songDrafts ?? new SongDraftStore(path.join(configDir(), "song-drafts"));
   const songExports = options.songExports ?? new SongExports(log);
+  const videoExports = options.videoExports ?? new VideoExports(log, songExports);
   void songDrafts.sweep().catch(() => {});
   const videoDrafts = options.videoDrafts ?? new VideoDraftStore(path.join(configDir(), "video-drafts"));
   void videoDrafts.sweep().catch(() => {});
@@ -1145,6 +1151,21 @@ export function createApp(options: AppOptions) {
     await videoDrafts.remove(await videoDraftKey(options.workspace, id, actorKey(c)));
     return c.body(null, 204);
   });
+  // US-88: a job, as for songs. What is missing is only looked up for whoever can export.
+  api.get("/videos/:id/exports", async (c) => {
+    const id = c.req.param("id");
+    await requireDeckAccess(c, id);
+    await findVideo(options.workspace, id);
+    const canExport = mode !== "team" || c.get("authUser")!.role !== "viewer";
+    return c.json(await videoExports.info(id, jobs, canExport));
+  });
+  api.post("/videos/:id/exports", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    const request = ExportVideoRequestSchema.parse(await jsonBody(c));
+    const job = await videoExports.start(options.workspace, id, request, jobs);
+    return c.json({ jobId: job.id }, 202);
+  });
   // US-20: duplicate a deck beside itself.
   api.post("/decks/:id/duplicate", requireEditor, async (c) => {
     await requireDeckAccess(c, c.req.param("id")!);
@@ -1564,7 +1585,7 @@ export function createApp(options: AppOptions) {
   api.delete("/jobs/:jobId", async (c) => {
     const { id, format } = await requireJob(c, c.req.param("jobId"));
     // Whoever may not start an export may not stop one either.
-    if (format === "song") await requireEditor(c, async () => {});
+    if (format === "song" || format === "scene") await requireEditor(c, async () => {});
     return c.json({ job: jobs.cancel(id) });
   });
   // Last: anything else under /api.

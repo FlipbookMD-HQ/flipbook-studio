@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { filesOf } from "@flipbook-md/motion/browser";
 import { parseScore } from "@flipbook-md/score/browser";
 import { ApiRequestError, deleteVideoDraft, getVideo, putVideoDraft, saveVideo } from "../api";
 import { useReadOnly } from "../auth";
@@ -14,7 +15,9 @@ import { Unsaved } from "../song/Unsaved";
 import { ProjectDocument, type ProjectTexts, sameTexts, type Which } from "../video/document";
 import { Movement } from "../video/Movement";
 import { Animations } from "../video/AnimationPanel";
+import { ExportVideos } from "../video/ExportVideos";
 import { Keyframes, TempoOffer } from "../video/Keyframes";
+import { TIMING } from "../video/animations";
 import { useObjects } from "../video/objects";
 import { knownOf } from "../../shared/video";
 import { useVideoSound } from "../video/playing";
@@ -32,6 +35,8 @@ import { VersionsDialog } from "./ConflictDialog";
 import { ErrorNotice, Shell } from "./Shell";
 import { clock } from "./SongList";
 import { RECHECK_MS } from "./SongScreen";
+
+const isTiming = ({ type }: { type: string }) => type === "timing";
 
 type ProjectSaver = Saver<ProjectTexts, ProjectHashes>;
 
@@ -222,7 +227,7 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
   const redo = () => step(doc.redo());
   const latest = useCallback(() => doc.getState().texts, [doc]);
   useEditing({ text: texts, latest, saver, settleRef, readOnly, undo, redo });
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<Which | null>(null);
 
   // US-90: files that were added here, and files of objects that Undo can bring back. The server only
   // tells about the ones that are saved, or kept in a recovery copy.
@@ -294,10 +299,21 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
           onSave={() => saver.save()}
         >
           {shown === "song" && score ? (
-            <button type="button" onClick={() => settleRef.current?.(() => setExporting(true))}>
+            <button type="button" onClick={() => settleRef.current?.(() => setExporting("song"))}>
               Export song
             </button>
           ) : null}
+          <button
+            type="button"
+            onClick={() => {
+              const open = () => setExporting("scene");
+              // What was just typed for the song may still be on its way.
+              if (settleRef.current) settleRef.current(open);
+              else open();
+            }}
+          >
+            Export videos
+          </button>
         </EditingActions>
       }
     >
@@ -307,6 +323,15 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
         {video.path}/{names[shown]}
       </p>
       {error ? <ErrorNotice error={error} onDismiss={() => saver.dismiss()} /> : null}
+      {exporting === "scene" ? (
+        <ExportVideos
+          id={video.id}
+          source={{ ...saver.exportSource(texts, (hash) => hash), hash: saved.hash, dirty, away }}
+          isSilent={texts.song !== null && scene.scene !== null && !filesOf(texts.scene).some(isTiming)}
+          onSound={() => doc.setInScene(["timing"], TIMING)}
+          onClose={() => setExporting(null)}
+        />
+      ) : null}
       {conflict ? <VideoConflict id={video.id} doc={doc} saver={saver} /> : null}
       {other ? (
         <p className="field-error" role="alert">
@@ -424,11 +449,11 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
           <SongTools
             {...{ id: video.id, doc: doc.song, text: texts.song!, score, tried, readOnly, settleRef, sound }}
             exporting={
-              exporting
+              exporting === "song"
                 ? { ...saver.exportSource(texts, (hash) => hash.song!), hash: saved.hash.song!, dirty, away }
                 : null
             }
-            onExported={() => setExporting(false)}
+            onExported={() => setExporting(null)}
           />
         ) : (
           <Mistakes what="song" issues={songIssues} text={texts.song!} />

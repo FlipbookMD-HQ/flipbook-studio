@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import type { ApiError, ExportJob, JobEvent, SongIssue } from "../shared/api.js";
 
 export interface JobHooks {
-  onProgress: (progress: { done: number; total: number }) => void;
+  onProgress: (progress: ExportJob["progress"]) => void;
   signal: AbortSignal;
 }
 
@@ -14,10 +14,10 @@ export type JobOutcome = {
   warnings?: SongIssue[];
 };
 
-/** A folder that is both a deck and a song can export each of them at the same time. */
-type Kind = "deck" | "song";
-const isOf = (job: ExportJob, id: string, kind: Kind) =>
-  job.deckId === id && (job.format === "song") === (kind === "song");
+/** One folder can be a deck, a song and a video. Each of them has its own exports. */
+type Kind = "deck" | "song" | "video";
+const KINDS: Record<ExportJob["format"], Kind> = { png: "deck", video: "deck", song: "song", scene: "video" };
+const isOf = (job: ExportJob, id: string, kind: Kind) => job.deckId === id && KINDS[job.format] === kind;
 
 interface Entry {
   job: ExportJob;
@@ -26,7 +26,7 @@ interface Entry {
 }
 
 /**
- * Export jobs in memory (lost on restart). One running job per deck or song. Listeners get every event;
+ * Export jobs in memory (lost on restart). One running job per deck, song or video. Listeners get every event;
  * a new listener first gets the current state, so reconnecting replays it.
  */
 export class JobRegistry {
@@ -82,6 +82,9 @@ export class JobRegistry {
       (error: unknown) => {
         job.state = "failed";
         job.error = describe(error);
+        // US-88: one of two videos can be finished.
+        const files = job.error.details?.files;
+        if (Array.isArray(files)) job.files = files as string[];
         emit(this.finalEvent(job)!);
       },
     );
@@ -94,7 +97,8 @@ export class JobRegistry {
       return { type: "done", outputDir: job.outputDir!, files, ...(warnings ? { warnings } : {}) };
     }
     if (job.state === "cancelled") return { type: "cancelled", outputDir: job.outputDir!, files: job.files };
-    if (job.state === "failed") return { type: "failed", error: job.error! };
+    if (job.state === "failed")
+      return { type: "failed", error: job.error!, ...(job.files.length ? { files: job.files } : {}) };
     return null;
   }
 
