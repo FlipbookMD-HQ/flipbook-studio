@@ -111,8 +111,8 @@ export function ScenePreview({
 
   const choose = (next: Format | "both") => {
     setShow(next);
-    // The change goes on in the format that the user wants to see.
-    if (scope !== "both" && next !== "both" && next !== scope) placing!.setScope(next);
+    // Who looks at one format changes only that one. The other would change without being seen.
+    if (placing && !placing.readOnly && next !== scope) placing.setScope(next);
     setSlow(false);
   };
   const failed = visible.map(({ format }) => found[format]?.failed).find(Boolean);
