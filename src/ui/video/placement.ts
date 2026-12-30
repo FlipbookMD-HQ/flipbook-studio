@@ -68,6 +68,10 @@ export const nodeOf = (scene: Scene, id: string): SceneNode => {
 export const isAnimated = (scene: Scene, id: string, property: string) =>
   scene.animations.some((animation) => animation.node === id && animation.property === property);
 
+/** Whether keyframes decide a setting. */
+export const isKeyed = (scene: Scene, id: string, property: string) =>
+  scene.animations.some((own) => own.node === id && own.property === property && own.source === "keys");
+
 /** The position in one format, in the units of the file. */
 export const positionIn = (scene: Scene, node: SceneNode, format: Format): number[] =>
   scene.framing[format]?.nodes[node.id]?.position ?? node.position ?? defaultPosition(node);

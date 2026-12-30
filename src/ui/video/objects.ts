@@ -37,6 +37,8 @@ export function useObjects(doc: ProjectDocument, text: string, isValid: boolean)
       ),
     [],
   );
+  /** US-68: whether a drag changes the keyframe at the marker. Chosen once, for every object. */
+  const [dragsKeys, setDragsKeys] = useState(false);
   // Undo can take the selected object away, and Redo brings it back.
   const selected = nodes.some(({ id }) => id === chosen) ? chosen : null;
 
@@ -69,7 +71,7 @@ export function useObjects(doc: ProjectDocument, text: string, isValid: boolean)
   return {
     ...{ nodes, selected, select, movesWhole, setMovesWhole, problem, explain },
     ...{ asking, setAsking, remove, removeNow, fit, fitNext },
-    ...{ scope, setScope, tool, setTool, outside, reportOutside },
+    ...{ scope, setScope, tool, setTool, outside, reportOutside, dragsKeys, setDragsKeys },
   };
 }
 export type Objects = ReturnType<typeof useObjects>;
