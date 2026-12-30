@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { parseScore } from "@flipbook-md/score/browser";
 import { ApiRequestError, deleteVideoDraft, getVideo, putVideoDraft, saveVideo } from "../api";
 import { useReadOnly } from "../auth";
-import type { SongIssue, VideoDetail, VideoDraft } from "../../shared/api";
+import type { SongIssue, VideoDetail, VideoDraft, VideoFile } from "../../shared/api";
 import { asApiError, EditingActions, explain, type Settle, useEditing } from "../song/editing";
 import { IssueList, Mistakes } from "../song/Mistakes";
 import { Saver, type SaveServer } from "../song/saving";
@@ -12,6 +12,8 @@ import { SongTools } from "../song/SongTools";
 import { Transport } from "../song/Transport";
 import { Unsaved } from "../song/Unsaved";
 import { ProjectDocument, type ProjectTexts, sameTexts, type Which } from "../video/document";
+import { Movement } from "../video/Movement";
+import { useObjects } from "../video/objects";
 import { useVideoSound } from "../video/playing";
 import { ScenePanel } from "../video/ScenePanel";
 import { ScenePreview } from "../video/ScenePreview";
@@ -219,8 +221,24 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
   useEditing({ text: texts, latest, saver, settleRef, readOnly, undo, redo });
   const [exporting, setExporting] = useState(false);
 
+  // US-90: files that were added here, and files of objects that Undo can bring back. The server only
+  // tells about the ones that are saved, or kept in a recovery copy.
+  const [known, setKnown] = useState(detail.files);
+  const files = useMemo(() => {
+    const isOld = ({ src, type }: VideoFile) =>
+      !detail.files.some((file) => file.src === src && file.type === type);
+    return [...detail.files, ...known.filter(isOld)];
+  }, [detail.files, known]);
+  if (files.length > known.length) setKnown(files);
+  const addFile = (file: VideoFile) => {
+    const next = [...known.filter(({ src, type }) => src !== file.src || type !== file.type), file];
+    setKnown(next);
+    // The object that uses it follows at once.
+    doc.setFiles([...files.filter(({ src, type }) => src !== file.src || type !== file.type), file]);
+  };
+
   useEffect(() => {
-    doc.setFiles(detail.files);
+    doc.setFiles(files);
     if (detail.scene.file !== names.scene || (detail.song?.file ?? null) !== names.song) return;
     // A file with a mistake was fixed, or changed, in another program. It could not be edited here.
     const disk = savedOf(detail);
@@ -233,7 +251,7 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
       doc.reload({ [which]: disk.text[which] });
       saver.accept(next);
     }
-  }, [doc, saver, names, detail]);
+  }, [doc, saver, names, detail, files]);
 
   const other = detail.scene.file !== names.scene || (detail.song?.file ?? null) !== names.song;
   const wrong = { scene: scene.issues.length > 0, song: songIssues.length > 0 };
@@ -241,9 +259,13 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
   const [good, setGood] = useState(scene.scene);
   if (scene.scene && scene.scene !== good) setGood(scene.scene);
   const sound = useVideoSound({
-    ...{ id: video.id, song: texts.song, score, files: detail.files, scene: good },
+    ...{ id: video.id, song: texts.song, score, files, scene: good },
     whole: shown === "song",
   });
+  const objects = useObjects(doc, texts.scene, scene.scene !== null);
+  const canPlace = shown === "scene" && scene.scene !== null;
+  const { selected, select, movesWhole, explain, remove, problem } = objects;
+  const animated = problem && "animated" in problem ? problem.animated : null;
   const seconds = scene.scene?.duration ?? score?.duration;
   return (
     <Shell
@@ -288,63 +310,87 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
           {video.otherScenes === 1 ? "other scene is" : "other scenes are"} not shown.
         </p>
       ) : null}
-      {good ? (
-        <ScenePreview
-          {...{ id: video.id, scene: good, files: detail.files }}
-          timing={sound.timing}
-          player={sound.player}
-          isOld={!scene.scene}
-        />
-      ) : null}
-      {good || score ? (
-        <Transport
-          {...{ player: sound.player, problem: sound.problem }}
-          {...{ beatsPerBar: sound.beatsPerBar, unit: sound.unit }}
-        />
-      ) : null}
-      {texts.song === null ? null : (
-        <div className="mode-tabs" role="group" aria-label="What to work on">
-          {(["scene", "song"] as const).map((which) => (
-            <button key={which} type="button" aria-pressed={shown === which} onClick={() => show(which)}>
-              {which === "scene" ? "Scene" : "Song"}
-              {wrong[which] ? <span className="tag danger">Mistake</span> : null}
-            </button>
-          ))}
-        </div>
-      )}
-      {shown === "scene" ? (
-        scene.scene ? (
-          <ScenePanel
-            {...{ doc, readOnly }}
-            text={texts.scene}
-            scene={scene.scene}
-            files={detail.files}
-            hasSong={texts.song !== null}
-          />
-        ) : texts.scene === saved.text.scene && detail.scene.issues.length ? (
-          <Mistakes what="scene" issues={scene.issues} text={texts.scene} />
-        ) : (
-          <section className="song-broken" data-testid="scene-misfit">
-            <h2>The scene does not fit the song any more</h2>
-            <p className="muted">
-              It follows something that you changed in the song. Undo that change, or change the scene file.
+      <div className="video-bench" data-show={shown}>
+        <div className="video-stage">
+          {good ? (
+            <ScenePreview
+              {...{ id: video.id, scene: good, files }}
+              timing={sound.timing}
+              player={sound.player}
+              isOld={!scene.scene}
+              placing={canPlace ? { doc, selected, select, readOnly, movesWhole, explain, remove } : null}
+              fit={objects.fit}
+            />
+          ) : null}
+          {canPlace && problem ? (
+            <p className="scene-problem" role="status" data-testid="placing-problem">
+              {animated && scene.scene ? (
+                <Movement {...{ doc, objects }} scene={scene.scene} id={animated} />
+              ) : "text" in problem ? (
+                problem.text
+              ) : null}{" "}
+              <button type="button" onClick={() => explain(null)}>
+                Hide this message
+              </button>
             </p>
-            <IssueList issues={scene.issues} lines={texts.scene.split(/\r?\n/)} />
-          </section>
-        )
-      ) : score ? (
-        <SongTools
-          {...{ id: video.id, doc: doc.song, text: texts.song!, score, tried, readOnly, settleRef, sound }}
-          exporting={
-            exporting
-              ? { ...saver.exportSource(texts, (hash) => hash.song!), hash: saved.hash.song!, dirty, away }
-              : null
-          }
-          onExported={() => setExporting(false)}
-        />
-      ) : (
-        <Mistakes what="song" issues={songIssues} text={texts.song!} />
-      )}
+          ) : null}
+          {good || score ? (
+            <Transport
+              {...{ player: sound.player, problem: sound.problem }}
+              {...{ beatsPerBar: sound.beatsPerBar, unit: sound.unit }}
+            />
+          ) : null}
+          {texts.song === null ? null : (
+            <div className="mode-tabs" role="group" aria-label="What to work on">
+              {(["scene", "song"] as const).map((which) => (
+                <button key={which} type="button" aria-pressed={shown === which} onClick={() => show(which)}>
+                  {which === "scene" ? "Scene" : "Song"}
+                  {wrong[which] ? <span className="tag danger">Mistake</span> : null}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        {shown === "scene" ? (
+          scene.scene ? (
+            <ScenePanel
+              {...{ doc, readOnly, files, objects }}
+              video={video.id}
+              text={texts.scene}
+              scene={scene.scene}
+              hasSong={texts.song !== null}
+              movement={
+                selected === null ? null : (
+                  <Movement {...{ doc, objects }} scene={scene.scene} id={selected} />
+                )
+              }
+              onFile={addFile}
+            />
+          ) : texts.scene === saved.text.scene && detail.scene.issues.length ? (
+            <Mistakes what="scene" issues={scene.issues} text={texts.scene} />
+          ) : (
+            <section className="song-broken" data-testid="scene-misfit">
+              <h2>The scene does not fit the song any more</h2>
+              <p className="muted">
+                It follows something that you changed in the song. Undo that change, or change the scene file.
+              </p>
+              <IssueList issues={scene.issues} lines={texts.scene.split(/\r?\n/)} />
+            </section>
+          )
+        ) : score ? (
+          <SongTools
+            {...{ id: video.id, doc: doc.song, text: texts.song!, score, tried, readOnly, settleRef, sound }}
+            exporting={
+              exporting
+                ? { ...saver.exportSource(texts, (hash) => hash.song!), hash: saved.hash.song!, dirty, away }
+                : null
+            }
+            onExported={() => setExporting(false)}
+          />
+        ) : (
+          <Mistakes what="song" issues={songIssues} text={texts.song!} />
+        )}
+      </div>
     </Shell>
   );
 }
