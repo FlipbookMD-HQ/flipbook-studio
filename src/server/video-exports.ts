@@ -152,8 +152,9 @@ export class VideoExports {
     }
     const shown = `${video.path}/build`;
     const dir = await resolveOutputDir(root, shown);
-    await this.songs.waitFor(dir, shown);
+    await this.songs.waitFor(dir);
     // From here to the start nothing waits, so two requests cannot both pass.
+    this.songs.mustBeFree(dir, shown);
     if (this.#active >= MOST_AT_ONCE) {
       const message = "Studio is already exporting two other videos. Wait until one of them is finished.";
       throw new StudioError(409, "JOB_RUNNING", message);
@@ -249,7 +250,10 @@ export class VideoExports {
               : "The export stopped too early. Try again.";
         const code =
           failure instanceof StudioError ? failure.code : isScene ? "SCENE_INVALID" : "EXPORT_FAILED";
-        const what = isScene || code === "SONG_INVALID" ? "" : `${failed.join(" and ")} could not be made. `;
+        const what =
+          isScene || code === "SONG_INVALID" || !failed.length
+            ? ""
+            : `${failed.join(" and ")} could not be made. `;
         throw new StudioError(500, code, `${what}${reason}`, {
           path: (failure instanceof StudioError && failure.path) || first?.file || shown,
           details: { files, issues: problems ?? [] },

@@ -205,6 +205,14 @@ describe("before an export starts", () => {
     expect(app.jobs.latest(idOf("clip"), "song")).toBeNull();
     for (const job of jobs) await cancel(job);
     for (const job of jobs) expect((await events(job)).at(-1)).toMatchObject({ type: "cancelled" });
+    // Two requests that wait for the same cancelled export wake up together.
+    const again = await begin();
+    await cancel(again);
+    const both = await Promise.all([post(), post()]);
+    expect(both.map(({ status }) => status).sort()).toEqual([202, 409]);
+    const { jobId } = (await both.find(({ status }) => status === 202)!.json()) as { jobId: string };
+    await cancel(jobId);
+    await events(jobId);
     const last = await begin({}, "three");
     await cancel(last);
     expect((await events(last)).at(-1)).toMatchObject({ type: "cancelled" });

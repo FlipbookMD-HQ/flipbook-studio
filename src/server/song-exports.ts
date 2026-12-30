@@ -82,7 +82,8 @@ export class SongExports {
     // Songs that are single files share a folder, so each one gets its own place in `build`.
     const shown = song.kind === "project" ? `${song.path}/build` : `build/${song.title}`;
     const dir = await resolveOutputDir(root, shown);
-    await this.waitFor(dir, file);
+    await this.waitFor(dir);
+    this.mustBeFree(dir, file);
     const { score } = song;
     return jobs.start(
       { deckId: id, preset: "song", format: "song", outputDir: shown },
@@ -103,11 +104,17 @@ export class SongExports {
     );
   }
 
-  /** US-88: a song and its videos share a folder, so only one of them is exported at a time. */
-  async waitFor(dir: string, shown: string): Promise<void> {
-    // An export that was just cancelled may still be putting the earlier files back.
+  /** An export that was just cancelled may still be putting the earlier files back. */
+  async waitFor(dir: string): Promise<void> {
     const busy = this.#running.get(dir);
     if (busy) await Promise.race([busy.done, new Promise((resolve) => setTimeout(resolve, 1000))]);
+  }
+
+  /**
+   * US-88: a song and its videos share a folder, so only one of them is exported at a time. Two
+   * requests can wait together, so this comes right before `hold`, with nothing to wait for between.
+   */
+  mustBeFree(dir: string, shown: string): void {
     if (this.#running.has(dir)) {
       throw new StudioError(409, "JOB_RUNNING", "This project is already being exported.", { path: shown });
     }
