@@ -21,7 +21,7 @@ export default defineConfig({
   testDir: "e2e",
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    // US-80, US-89, US-90, US-91, US-91: sound and scenes are made by the browser itself, so they are checked in all three.
+    // US-80, US-89, US-90, US-91: sound and scenes are made by the browser itself, so they are checked in all three.
     { name: "firefox", use: { ...devices["Desktop Firefox"] }, testMatch: IN_FIREFOX },
     { name: "webkit", use: { ...devices["Desktop Safari"] }, testMatch: IN_ALL },
   ],
