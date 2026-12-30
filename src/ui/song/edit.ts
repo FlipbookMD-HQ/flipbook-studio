@@ -55,9 +55,19 @@ interface Edit {
 }
 const apply = (text: string, { from, to, text: next }: Edit) => text.slice(0, from) + next + text.slice(to);
 
+/**
+ * US-90: one change looks at the same text many times, and a drag makes a change for every picture of
+ * the screen. Nothing here ever changes a document, so the last ones can be used again.
+ */
+const documents = new Map<string, Document>();
+const MOST_DOCUMENTS = 6;
 const read = (text: string): Document => {
+  const known = documents.get(text);
+  if (known) return known;
   const doc = parseDocument(text);
   if (doc.errors.length) throw new Error("A file with a mistake cannot be edited.");
+  if (documents.size >= MOST_DOCUMENTS) documents.delete(documents.keys().next().value!);
+  documents.set(text, doc);
   return doc;
 };
 const rangeOf = (node: Node): [number, number] => {

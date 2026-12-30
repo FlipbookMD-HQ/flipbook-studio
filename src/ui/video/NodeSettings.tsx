@@ -7,16 +7,7 @@ import { ratioOf } from "./add-file";
 import type { ProjectDocument } from "./document";
 import { DEFAULT_TEXT_SIZE } from "./handles";
 import { FORMAT_NAMES, KINDS } from "./ObjectList";
-import {
-  changeGroup,
-  clearField,
-  listNodes,
-  moveBy,
-  positionsOf,
-  renameNode,
-  setField,
-  withInside,
-} from "./nodes";
+import { changeGroup, clearField, moveBy, positionsOf, renameNode, setField, withInside } from "./nodes";
 import type { Objects } from "./objects";
 import { FORMATS, isAnimated, tidy } from "./placement";
 
@@ -98,7 +89,6 @@ const NONE = "";
 export function NodeSettings({
   doc,
   video,
-  text,
   scene,
   node,
   files,
@@ -108,7 +98,6 @@ export function NodeSettings({
 }: {
   doc: ProjectDocument;
   video: string;
-  text: string;
   scene: Scene;
   node: SceneNode;
   files: readonly VideoFile[];
@@ -141,7 +130,7 @@ export function NodeSettings({
     return position ? [`${FORMAT_NAMES[format]}: ${position.map(tidy).join(", ")}`] : [];
   });
   const rotation = node.rotation ?? [0, 0, 0];
-  const nodes = listNodes(text);
+  const { nodes } = objects;
   const inside = withInside(nodes, id).map((other) => other.id);
   const groups = nodes.filter(
     (other) => other.type === "group" && other.space === space && !inside.includes(other.id),

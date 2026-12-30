@@ -236,7 +236,7 @@ export function ScenePanel({
         <fieldset className="plain" disabled={readOnly}>
           <NodeSettings
             key={node.id}
-            {...{ doc, video, text, scene, node, files, objects, movement }}
+            {...{ doc, video, scene, node, files, objects, movement }}
             onFile={() => choose(node.type === "image" ? "image" : "character", node.id)}
           />
         </fieldset>

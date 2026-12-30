@@ -130,6 +130,9 @@ Songs live in the same folder as your decks. A song is a folder with a `project.
 A video is a Flipbook Motion project: a folder with a `project.yml` that names a scene (`*.scene.yml`) and, usually, a song. **New video** starts one from an example that already works.
 
 - **Play** (or Space) shows the scene with its song, in 9:16, 16:9 or both. The scene follows the open song, so nothing has to be exported while you work. Changes show at once, also while it plays.
+- **Build the scene by hand.** Add text, shapes, lights, groups, pictures (`.png`, `.jpg`, `.webp`, up to 20 MB) and characters (`.glb`, up to 100 MB). Files are copied into the project's `assets` folder. Click an object in the picture, or choose it in the list, then drag, resize or turn it. Another click takes the object behind. In 3D, the three arrows move it along one axis.
+- **With the keyboard:** choose an object in the list, go to a handle with Tab and use the arrow keys. Shift makes larger steps. In the list, Alt with the up and down arrows changes the order, and Delete removes.
+- **An object that an animation moves** cannot be dragged. Studio offers to move a group around it, or its whole movement.
 - **On a slow computer** the preview leaves out pictures, never sound. The exported videos have every picture.
 - **Scene** and **Song** switch between the two. They share one Undo and one Save, and Studio never saves only half of a change.
 - **A mistake in one file** does not stop you from working on the other. Studio shows the line and how to fix it, and leaves the file alone.
