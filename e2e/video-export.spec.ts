@@ -46,8 +46,7 @@ const files = (page: Page) => page.getByTestId("video-export-files").getByRole("
 const built = async (where = studio) => (await readdir(at(where, "build")).catch(() => [])).sort();
 const COMPLETE = ["beats.json", "main-16x9.mp4", "main-9x16.mp4", "track.mid", "track.wav"];
 
-// `@export`: real exports keep the whole computer busy, so on GitHub they run after the other tests.
-test.describe("with everything installed", { tag: "@export" }, () => {
+test.describe("with everything installed", () => {
   test.afterEach(() => studio.crash());
 
   test("saves first, then makes the chosen videos", async ({ page }) => {
@@ -142,7 +141,7 @@ test.describe("with everything installed", { tag: "@export" }, () => {
   });
 });
 
-test.describe("without ffmpeg", { tag: "@export" }, () => {
+test.describe("without ffmpeg", () => {
   test.afterEach(() => poor.crash());
 
   test("shows how to install ffmpeg before anything starts", async ({ page }) => {
