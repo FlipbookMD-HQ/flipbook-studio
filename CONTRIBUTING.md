@@ -12,6 +12,16 @@ npm run e2e        # Playwright against fixtures/
 npm run lint && npm run typecheck
 ```
 
+### Checks before a push
+
+`npm install` sets up a git hook with [Lefthook](https://lefthook.dev). Every `git push` first runs all checks on your computer: build, lint, types, unit tests, package, audit and the browser tests in Chromium, Firefox and WebKit. It takes about five minutes, and a failed check stops the push. Content that has passed once is not checked again.
+
+- **Before the first time:** `npx playwright install`, and ffmpeg for video exports.
+- **By hand:** commit, then `npm run ci`.
+- **In an emergency:** `git push --no-verify`.
+
+GitHub only runs the unit tests, one job for each module (`npm test -- --project songs`). Its computers have no graphics card, so the browser tests do not run there.
+
 Run your build with `node bin/flipbook-studio.js ~/decks`, or run `npm link` once to get a `flipbook-studio` command you can use from any folder.
 
 Studio depends on [`@flipbook-md/core`](https://github.com/FlipbookMD-HQ/flipbook-md-core) from npm. To develop both together, clone `flipbook-md-core` next to this repository and run `npm link ../flipbook-md-core`.
@@ -29,7 +39,7 @@ The HTTP API under `/api` is internal to Studio and is not a public, stable API.
 
 ## Releasing
 
-1. Set the version in `package.json` (`npm version 0.2.0 --no-git-tag-version`), commit and push to `main`, and wait for CI to pass.
+1. Set the version in `package.json` (`npm version 0.2.0 --no-git-tag-version`), commit, run `npm run ci`, merge it into `main`, and wait for the unit tests on GitHub.
 2. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
 3. The **Release** workflow checks the tag matches `package.json`, runs lint, types and unit tests, packs Studio, installs the tarball and starts it once, then creates the GitHub Release with `flipbook-studio.tgz`, its SHA-256 checksum and generated notes. A version with a `-` (such as `0.2.0-beta.1`) becomes a prerelease, which the `latest` download link skips.
 
