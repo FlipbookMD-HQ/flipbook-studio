@@ -227,8 +227,10 @@ test("keyframes are added, dragged to the beat, moved with the keyboard and remo
   await expect(key(page, "scale", 1)).toHaveAccessibleName("Scale, keyframe 2 at 0:03.00");
   expect(await pictureAt(page, 1)).not.toBe(await pictureAt(page, 3));
 
-  const lane = (await page.getByTestId("lane-scale").boundingBox())!;
   const drag = async (i: number, time: number) => {
+    // On a low window, the timeline can be out of view.
+    await key(page, "scale", i).scrollIntoViewIfNeeded();
+    const lane = (await page.getByTestId("lane-scale").boundingBox())!;
     const box = (await key(page, "scale", i).boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
