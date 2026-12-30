@@ -132,6 +132,9 @@ A video is a Flipbook Motion project: a folder with a `project.yml` that names a
 - **Play** (or Space) shows the scene with its song, in 9:16, 16:9 or both. The scene follows the open song, so nothing has to be exported while you work. Changes show at once, also while it plays.
 - **Build the scene by hand.** Add text, shapes, lights, groups, pictures (`.png`, `.jpg`, `.webp`, up to 20 MB) and characters (`.glb`, up to 100 MB). Files are copied into the project's `assets` folder. Click an object in the picture, or choose it in the list, then drag, resize or turn it. Another click takes the object behind. In 3D, the three arrows move it along one axis.
 - **With the keyboard:** choose an object in the list, go to a handle with Tab and use the arrow keys. Shift makes larger steps. In the list, Alt with the up and down arrows changes the order, and Delete removes.
+- **One format:** choose “Only 9:16” or “Only 16:9” above the list. A new place, size or visibility then counts only there, and the list says which objects differ. “Use the shared values” takes that back. An animated position is always the same in both formats.
+- **Camera:** in one format, turn, move or zoom the view of what is in 3D, with the pointer, the arrow keys or numbers. A format without its own camera says which one it uses.
+- **Outside the picture:** the list and a line under the pictures name objects that are not seen at this moment. It is only a hint, because some scenes do this on purpose.
 - **An object that an animation moves** cannot be dragged. Studio offers to move a group around it, or its whole movement.
 - **On a slow computer** the preview leaves out pictures, never sound. The exported videos have every picture.
 - **Scene** and **Song** switch between the two. They share one Undo and one Save, and Studio never saves only half of a change.

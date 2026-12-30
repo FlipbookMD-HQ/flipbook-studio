@@ -12,7 +12,7 @@ export function Movement({
   doc,
   scene,
   id,
-  objects: { movesWhole, setMovesWhole, select, explain },
+  objects: { scope, movesWhole, setMovesWhole, select, explain },
 }: {
   doc: ProjectDocument;
   scene: Scene;
@@ -23,6 +23,9 @@ export function Movement({
   if (!node) return null;
   if (movesWhole === id) return <>Drag {id} to move its whole movement. How it moves stays the same.</>;
   const isOnFrame = node.space === "2d" && !node.parent;
+  // A group can have a place of its own in one format. A movement on the frame cannot.
+  if (isOnFrame && scope !== "both")
+    return <>An animation decides where {id} is, so it has the same place in both formats.</>;
   const inGroup = () => {
     let group = "";
     const problem = doc.editScene((text, scene) => {

@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type PointerEvent, type RefObject, useEffect, useRef, useState } from "react";
 import type { Format, Scene, SceneNode, Stage } from "@flipbook-md/motion/browser";
+import type { Tool } from "./camera";
 import type { ProjectDocument } from "./document";
 import {
   type Axis,
@@ -17,7 +18,16 @@ import {
   turnedIn3d,
   valueOfSize,
 } from "./handles";
-import { moveBy, type Movement, movementOf, moveMovement, positionsOf, setField } from "./nodes";
+import {
+  moveBy,
+  moveIn,
+  type Movement,
+  movementOf,
+  moveMovement,
+  positionsOf,
+  scaleIn,
+  setField,
+} from "./nodes";
 import { isAnimated } from "./placement";
 
 /** What the page needs for changing the scene in the picture. */
@@ -31,6 +41,12 @@ export interface Placing {
   /** Something could not be done. */
   explain: (problem: Problem | null) => void;
   remove: (id: string) => void;
+  /** The format that a change is for, or both. */
+  scope: Format | "both";
+  setScope: (scope: Format | "both") => void;
+  /** The camera is changed in the picture, instead of the objects. */
+  tool: Tool | null;
+  reportOutside: (format: Format, ids: readonly string[]) => void;
 }
 export type Problem = { text: string } | { animated: string };
 
@@ -65,6 +81,7 @@ function changeFor(
   node: SceneNode,
   stage: Stage,
   format: Format,
+  isOnlyHere: boolean,
 ) {
   const [{ id }, ratio] = [node, RATIO[format]];
   const set = (field: string, value: number | number[], name: string) =>
@@ -81,6 +98,14 @@ function changeFor(
     };
   }
   if (handle === "corner" || handle === "width" || handle === "height") {
+    if (isOnlyHere) {
+      // A format has one value for the size of every kind of object.
+      const own: Size = { field: "scale", value: [scene.framing[format]?.nodes[id]?.scale ?? 1] };
+      return ({ from, to, handles: { origin }, name }: Drag) => {
+        const [scale] = resized(own, origin, from, to, ratio).value;
+        return doc.editScene((text) => scaleIn(text, id, format, scale!), name);
+      };
+    }
     const size = sizeOf(scene, node)!;
     return ({ from, to, handles: { origin }, name }: Drag) => {
       const next: Size =
@@ -97,6 +122,7 @@ function changeFor(
     : [];
   return ({ from, to, handles, name }: Drag) => {
     const next = dragged(stage, id, handles, [to[0] - from[0], to[1] - from[1]], ratio, axis);
+    if (isOnlyHere) return doc.editScene((text) => moveIn(text, id, format, next), name);
     const distance = next.map((value, i) => value - handles.position[i]!);
     return doc.editScene(
       (text) =>
@@ -174,7 +200,7 @@ export function usePlacing({
     drag.current = {
       ...{ handle, node, handles, from, to: from, isRough: false, hasMoved: false, waiting: null },
       name: `place ${++changes}`,
-      apply: changeFor(handle, placing.doc, newest.current, node, stage, format),
+      apply: changeFor(handle, placing.doc, newest.current, node, stage, format, placing.scope === format),
       ...(click === undefined ? {} : { click }),
     };
     return true;
@@ -189,7 +215,10 @@ export function usePlacing({
       const { width, height } = area.current!.getBoundingClientRect();
       const way = Math.hypot((now.to[0] - now.from[0]) * width, (now.to[1] - now.from[1]) * height);
       if (way < STILL) return;
-      const problem = refusal(now.handle, newest.current, now.node, placing.movesWhole === now.node.id);
+      const problem: Problem | null =
+        placing.scope === "both" || placing.scope === format
+          ? refusal(now.handle, newest.current, now.node, placing.movesWhole === now.node.id)
+          : { text: "Only the other format changes now. Choose “Both formats” to move something here." };
       if (problem) {
         drag.current = null;
         return placing.explain(problem);
@@ -320,6 +349,7 @@ export function PlacingHandles({
   height,
   control,
   readOnly,
+  isOnlyHere,
 }: {
   node: SceneNode;
   scene: Scene;
@@ -331,6 +361,8 @@ export function PlacingHandles({
   height: number;
   control: Control;
   readOnly: boolean;
+  /** Only this format changes, so only what a format can have for itself has handles. */
+  isOnlyHere: boolean;
 }) {
   const ratio = RATIO[format];
   const isFlat = node.space === "2d";
@@ -362,7 +394,8 @@ export function PlacingHandles({
       onKeyDown={(event) => control.onKey(kind, point, event)}
     />
   );
-  const size = sizeOf(scene, node);
+  const size: Size | null =
+    isOnlyHere && node.type !== "light" ? { field: "scale", value: [1] } : sizeOf(scene, node);
   const [topLeft, topRight, bottomRight, bottomLeft] = corners ?? [];
   /** The way up from an object, in pixels. */
   const up = ((): Point => {
@@ -433,7 +466,7 @@ export function PlacingHandles({
               )}
             </>
           ) : null}
-          {top && node.type !== "light"
+          {top && node.type !== "light" && !isOnlyHere
             ? handle("turn", "Turn", top, at(inside(top), [up[0] * 24, up[1] * 24]), "is-turn")
             : null}
         </>

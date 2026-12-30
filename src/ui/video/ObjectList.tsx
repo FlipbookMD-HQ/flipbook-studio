@@ -34,7 +34,7 @@ function rowsOf(
 /** US-90: every object of the scene. It does with the keyboard what a click in the picture does. */
 export function ObjectList({
   scene,
-  objects: { nodes, selected, select, remove },
+  objects: { nodes, selected, select, remove, scope, outside },
   readOnly,
   onShow,
   onReorder,
@@ -85,6 +85,12 @@ export function ObjectList({
             <ul>
               {rows.map(([node, depth]) => {
                 const shown = shownIn(scene, node);
+                const isShown = scope === "both" ? shown.length > 0 : shown.includes(scope);
+                const where = scope === "both" ? "" : ` in ${FORMAT_NAMES[scope]}`;
+                const names = (formats: readonly Format[]) =>
+                  formats.map((format) => FORMAT_NAMES[format]).join(" and ");
+                const own = FORMATS.filter((format) => scene.framing[format]?.nodes[node.id]);
+                const gone = FORMATS.filter((format) => outside[format]?.includes(node.id));
                 const isBroken = !scene.nodes.some(({ id }) => id === node.id);
                 return (
                   <li
@@ -109,16 +115,18 @@ export function ObjectList({
                             : shown.length === 1
                               ? `, only in ${FORMAT_NAMES[shown[0]!]}`
                               : ""}
+                        {own.length ? `, differs in ${names(own)}` : ""}
+                        {gone.length ? `, outside ${names(gone)}` : ""}
                       </span>
                     </button>
                     {readOnly || isBroken ? null : (
                       <button
                         type="button"
                         className="object-show"
-                        aria-label={`${shown.length ? "Hide" : "Show"} ${node.id}`}
-                        onClick={() => onShow(node.id, !shown.length)}
+                        aria-label={`${isShown ? "Hide" : "Show"} ${node.id}${where}`}
+                        onClick={() => onShow(node.id, !isShown)}
                       >
-                        {shown.length ? "Hide" : "Show"}
+                        {isShown ? "Hide" : "Show"}
                       </button>
                     )}
                   </li>
