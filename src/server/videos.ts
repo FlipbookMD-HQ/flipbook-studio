@@ -285,6 +285,41 @@ export async function videoForExport(
   };
 }
 
+/** US-74: a video that was exported from the project. */
+export interface FinishedVideo {
+  format: "9x16" | "16x9";
+  /** Its name in the `build` folder. */
+  file: string;
+  absolute: string;
+  bytes: number;
+  /** Something that it is made of changed after it was exported. */
+  isOld: boolean;
+}
+export async function finishedVideos(root: string, id: string) {
+  const video = await openVideo(await findVideo(root, id));
+  const { text } = await readText(video.scene, "scene");
+  // With a song, the timing file is itself a result of the export.
+  const uses = filesOf(text).filter(({ type }) => type !== "timing" || !video.song);
+  const changed = async (file: string) => {
+    try {
+      return Math.floor((await fs.stat(await resolveInside(video.root, file))).mtimeMs);
+    } catch {
+      return 0;
+    }
+  };
+  const sources = [PROJECT_FILE, video.scene.file, ...(video.song ? [video.song.file] : [])];
+  const newest = Math.max(...(await Promise.all([...sources, ...uses.map(({ src }) => src)].map(changed))));
+  const videos: FinishedVideo[] = [];
+  for (const format of ["9x16", "16x9"] as const) {
+    const file = `${path.posix.basename(video.scene.file, ".scene.yml")}-${format}.mp4`;
+    const absolute = await resolveInside(video.root, `build/${file}`);
+    const stat = await fs.stat(absolute).catch(() => null);
+    if (stat?.isFile())
+      videos.push({ format, file, absolute, bytes: stat.size, isOld: stat.mtimeMs < newest });
+  }
+  return { path: video.relative, title: video.title, videos };
+}
+
 /** Saves of one project go one after another, so two of them cannot mix their files. */
 const saving = new Map<string, Promise<unknown>>();
 async function inTurn<T>(key: string, work: () => Promise<T>): Promise<T> {

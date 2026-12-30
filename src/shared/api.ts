@@ -95,6 +95,8 @@ export const ERROR_CODES = [
   // US-88: what an export of videos needs.
   "FFMPEG_MISSING",
   "CHROMIUM_MISSING",
+  // US-74: sending a video to a deck.
+  "VIDEO_TOO_LARGE_FOR_DECK",
   "INTERNAL",
 ] as const;
 
@@ -579,6 +581,8 @@ export const ExportRequestSchema = z.object({
   outputDir: z.string().min(1).max(500).optional(),
   /** Video length in seconds; defaults to configuration.yml's export.duration. */
   duration: z.number().positive().max(1800).optional(),
+  /** US-74: whether a video has the sound of its clips; defaults to configuration.yml's export.audio. */
+  audio: z.boolean().optional(),
 });
 export type ExportRequest = z.infer<typeof ExportRequestSchema>;
 
@@ -640,6 +644,53 @@ export const VideoExportsInfoSchema = z.object({
 });
 export type VideoExportsInfo = z.infer<typeof VideoExportsInfoSchema>;
 
+/** US-74: GET /api/videos/:id/send. The finished videos, which a deck can take. */
+export const FinishedVideosSchema = z.object({
+  videos: z.array(
+    z.object({
+      format: z.enum(["9x16", "16x9"]),
+      file: z.string(),
+      bytes: z.number(),
+      /** The project changed after this export. */
+      isOld: z.boolean(),
+      /** Its name in a deck. A second one there ends in `-2`. */
+      name: z.string(),
+    }),
+  ),
+  /** The largest video that a deck takes. */
+  limit: z.number(),
+});
+export type FinishedVideos = z.infer<typeof FinishedVideosSchema>;
+/** POST /api/videos/:id/send. The fingerprints are the ones of the deck as it was read. */
+export const SendVideoRequestSchema = z
+  .object({
+    file: z.string().min(1).max(300),
+    deckId: z.string(),
+    /** A new slide (null: the first one), or the end of one that is there. */
+    slide: z
+      .union([
+        z.strictObject({ after: z.string().nullable(), baseHash: z.string() }),
+        z.strictObject({ in: z.string(), baseHash: z.string() }),
+      ])
+      .optional(),
+    /** What to do when the deck already has this video. */
+    existing: z.enum(["replace", "keep"]).optional(),
+    /** Which one to replace, when the deck has several. */
+    path: z.string().optional(),
+  })
+  .refine(({ slide, existing }) => slide || existing === "replace", {
+    message: "Choose a slide. Only a video that replaces another can go without one.",
+    path: ["slide"],
+  });
+export type SendVideoRequest = z.infer<typeof SendVideoRequestSchema>;
+export const SendVideoResponseSchema = z.object({
+  deckId: z.string(),
+  /** Null when only the file was replaced. */
+  slideId: z.string().nullable(),
+  path: z.string(),
+});
+export type SendVideoResponse = z.infer<typeof SendVideoResponseSchema>;
+
 /** GET /api/decks/:id/exports: what the export dialog needs, and the deck's job to reconnect to. */
 export const ExportsInfoSchema = z.object({
   job: ExportJobSchema.nullable(),
@@ -652,6 +703,8 @@ export const ExportsInfoSchema = z.object({
     /** Otherwise the folder is `${outputBase}/<preset>-<format>`. */
     outputBase: z.string(),
     duration: z.number().nullable(),
+    /** Whether a video has the sound of its clips. */
+    audio: z.boolean(),
   }),
 });
 export type ExportsInfo = z.infer<typeof ExportsInfoSchema>;

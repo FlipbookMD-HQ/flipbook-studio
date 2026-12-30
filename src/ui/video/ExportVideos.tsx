@@ -4,6 +4,7 @@ import { exportVideo, getVideoExports } from "../api";
 import { ErrorNotice } from "../screens/Shell";
 import { ExportWarnings } from "../song/ExportDialog";
 import { type ExportSource, useExport } from "../song/exporting";
+import type { ExportWish } from "./SendToDeck";
 import type { ProjectHashes } from "./versions";
 
 type Format = ExportVideoRequest["formats"][number];
@@ -23,6 +24,8 @@ export function ExportVideos({
   source,
   isSilent,
   onSound,
+  wish,
+  onSend,
   onClose,
 }: {
   id: string;
@@ -31,11 +34,15 @@ export function ExportVideos({
   isSilent: boolean;
   /** Lets the scene name its song. */
   onSound: () => void;
+  /** What to start with, when another window asked for this export. */
+  wish: ExportWish | null;
+  /** US-74: puts one of the videos in a deck. */
+  onSend: () => void;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [formats, setFormats] = useState<readonly Format[]>(["9x16", "16x9"]);
-  const [quality, setQuality] = useState<ExportVideoRequest["quality"]>("high");
+  const [formats, setFormats] = useState<readonly Format[]>(wish?.formats ?? ["9x16", "16x9"]);
+  const [quality, setQuality] = useState<ExportVideoRequest["quality"]>(wish?.quality ?? "high");
   /** Null until it is known. */
   const [missing, setMissing] = useState<readonly SongIssue[] | null>(null);
   /** An export that ended while this window was closed. */
@@ -173,6 +180,11 @@ export function ExportVideos({
         {isRunning ? (
           <button type="button" onClick={onClose}>
             Close this window
+          </button>
+        ) : null}
+        {state.at === "done" ? (
+          <button type="button" onClick={onSend}>
+            Send to a deck
           </button>
         ) : null}
         {busy ? null : (

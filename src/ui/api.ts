@@ -12,6 +12,9 @@ import {
   type ExportVideoRequest,
   VideoDetailSchema,
   VideoExportsInfoSchema,
+  FinishedVideosSchema,
+  type SendVideoRequest,
+  SendVideoResponseSchema,
   type VideoTexts,
   type PatchDeckRequest,
   DeckComparisonSchema,
@@ -303,6 +306,13 @@ export const exportVideo = (id: string, request: ExportVideoRequest) =>
     body: JSON.stringify(request),
   });
 export const getVideoExports = (id: string) => songFetch(`${videoUrl(id)}/exports`, VideoExportsInfoSchema);
+/** US-74: the finished videos, and putting one in a deck. */
+export const getVideosToSend = (id: string) => songFetch(`${videoUrl(id)}/send`, FinishedVideosSchema);
+export const sendVideo = (id: string, request: SendVideoRequest) =>
+  songFetch(`${videoUrl(id)}/send`, SendVideoResponseSchema, {
+    method: "POST",
+    body: JSON.stringify(request),
+  });
 export const deleteVideoDraft = (id: string) =>
   songFetch(`${videoUrl(id)}/draft`, z.undefined(), { method: "DELETE" });
 
