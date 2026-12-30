@@ -121,7 +121,16 @@ import { CoverPreviewCache, renderCoverPreview } from "./cover-preview.js";
 import { scanWorkspace } from "./workspace.js";
 import { SongDraftStore } from "./song-drafts.js";
 import { VideoDraftStore } from "./video-drafts.js";
-import { checkTexts, createVideo, saveVideo, videoDetail, videoDraftKey, videoFile } from "./videos.js";
+import { MB, VIDEO_FILES } from "../shared/video.js";
+import {
+  addVideoFile,
+  checkTexts,
+  createVideo,
+  saveVideo,
+  videoDetail,
+  videoDraftKey,
+  videoFile,
+} from "./videos.js";
 import { SongExports } from "./song-exports.js";
 import { checkSize, createWorkspaceSong, draftKey, findSong, saveSong, songDetail } from "./songs.js";
 import { importSource } from "./import.js";
@@ -700,7 +709,21 @@ export function createApp(options: AppOptions) {
       );
     },
   });
+  // US-90: a character for a scene is the largest file that can be added.
+  const videoFileBodies = bodyLimit({
+    maxSize: VIDEO_FILES.character.limit * MB + UPLOAD_OVERHEAD_BYTES,
+    onError: () => {
+      const { image, character } = VIDEO_FILES;
+      throw new StudioError(
+        413,
+        "ASSET_TOO_LARGE",
+        `A picture can have at most ${image.limit} MB, and a character ${character.limit} MB. This file has more.`,
+      );
+    },
+  });
   api.use("*", (c, next) => {
+    if (c.req.method === "POST" && /^\/api\/videos\/[^/]+\/files$/.test(c.req.path))
+      return videoFileBodies(c, next);
     if (c.req.method === "POST" && /^\/api\/decks\/[^/]+\/assets$/.test(c.req.path))
       return uploadBodies(c, next);
     if (c.req.method === "POST" && c.req.path === "/api/sources") return sourceBodies(c, next);
@@ -1072,10 +1095,11 @@ export function createApp(options: AppOptions) {
   api.get("/videos/:id", async (c) => {
     const id = c.req.param("id");
     await requireDeckAccess(c, id);
-    const detail = await videoDetail(options.workspace, id);
-    if (mode === "team" && c.get("authUser")!.role === "viewer") return c.json({ ...detail, draft: null });
+    if (mode === "team" && c.get("authUser")!.role === "viewer")
+      return c.json({ ...(await videoDetail(options.workspace, id)), draft: null });
     const key = await videoDraftKey(options.workspace, id, actorKey(c));
     const kept = await videoDrafts.read(key);
+    const detail = await videoDetail(options.workspace, id, kept?.texts.scene?.text);
     if (!kept) return c.json({ ...detail, draft: null });
     // Only what was not saved after all.
     const scene = kept.texts.scene?.text === detail.scene.text ? null : kept.texts.scene;
@@ -1092,6 +1116,20 @@ export function createApp(options: AppOptions) {
     // As for songs: the page sends everything that it changed, so nothing in the copy is needed.
     await videoDrafts.remove(key).catch(() => {});
     return c.json(hashes);
+  });
+  api.post("/videos/:id/files", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    const unread = () =>
+      new StudioError(422, "VALIDATION_FAILED", "Send the file as a multipart field named file.", {
+        details: { field: "file" },
+      });
+    const form = await c.req.formData().catch((error: unknown) => {
+      throw error instanceof StudioError ? error : unread();
+    });
+    const file = form.get("file");
+    if (!(file instanceof File)) throw unread();
+    return c.json(await addVideoFile(options.workspace, id, file), 201);
   });
   api.put("/videos/:id/draft", requireEditor, async (c) => {
     const id = c.req.param("id")!;

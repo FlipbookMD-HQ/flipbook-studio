@@ -233,6 +233,130 @@ describe("the files of a video", () => {
   });
 });
 
+describe("adding a file to a video (US-90)", () => {
+  const PNG = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+    "base64",
+  );
+  const other = Buffer.concat([PNG, Buffer.from("more")]);
+  async function adding(files: Record<string, string> = {}) {
+    const made = await setup(files);
+    const app = await makeApp(made.root, made.logs);
+    const at = (url: string) => `http://127.0.0.1:${PORT}/api${VIDEO}${url}`;
+    const add = async (name: string, data: Buffer) => {
+      const body = new FormData();
+      body.append("file", new File([new Uint8Array(data)], name));
+      const response = await app.request(at("/files"), { method: "POST", headers: headers(), body });
+      return { status: response.status, body: (await response.json()) as { src: string } & Failure };
+    };
+    const get = async (src: string) =>
+      (await app.request(at(`/files/${src}`), { headers: headers() })).status;
+    const assets = async () => (await fs.readdir(path.join(made.root, "clip/assets"))).sort();
+    return { ...made, app, at, add, get, assets };
+  }
+
+  it("stores a picture, and can show it before the scene is saved", async () => {
+    const { add, get, assets, root } = await adding();
+    const before = await assets();
+    expect(await get("assets/My-photo.png")).toBe(404);
+    const { status, body } = await add("My photo.PNG", PNG);
+    expect([status, body]).toEqual([
+      201,
+      {
+        src: "assets/My-photo.png",
+        file: {
+          src: "assets/My-photo.png",
+          type: "image",
+          problem: null,
+          version: expect.stringMatching(/^\d+-\d+$/),
+        },
+      },
+    ]);
+    expect(await assets()).toEqual([...before, "My-photo.png"].sort());
+    expect((await fs.readFile(path.join(root, "clip", body.src))).equals(PNG)).toBe(true);
+    expect(await get(body.src)).toBe(200);
+    // Files that nobody added or used stay private.
+    await fs.writeFile(path.join(root, "clip/assets/private.png"), PNG);
+    expect(await get("assets/private.png")).toBe(404);
+  });
+
+  it("stores the same file once, and gives another one a number", async () => {
+    const { add, assets, read } = await adding();
+    const robot = await fs.readFile(path.join(example, "assets/robot.glb"));
+    const again = await add("robot.glb", robot);
+    expect(again.body).toMatchObject({
+      src: "assets/robot.glb",
+      file: { clips: expect.arrayContaining(["Wave"]) },
+    });
+    expect((await add("a.png", PNG)).body.src).toBe("assets/a.png");
+    expect((await add("a.png", other)).body.src).toBe("assets/a-2.png");
+    expect((await add("a.png", other)).body.src).toBe("assets/a-2.png");
+    expect((await add("A.png", PNG)).body.src).toBe("assets/a.png");
+    expect(await assets()).toEqual(["a-2.png", "a.png", "robot.glb"]);
+    expect(await read("main.scene.yml")).toBe(SCENE);
+  });
+
+  it("explains a file that cannot be used, and stores nothing", async () => {
+    const { add, assets } = await adding();
+    const robot = await fs.readFile(path.join(example, "assets/robot.glb"));
+    const large = Buffer.alloc(20 * 1024 * 1024 + 1);
+    PNG.copy(large);
+    const cases: [string, Buffer, number, string, RegExp][] = [
+      ["a.svg", Buffer.from("<svg/>"), 415, "ASSET_UNSUPPORTED", /\.png, \.jpg, \.jpeg, \.webp, \.glb/],
+      ["noending", PNG, 415, "ASSET_UNSUPPORTED", /cannot be used in a scene/],
+      ["a.png", Buffer.from("no picture"), 415, "ASSET_UNSUPPORTED", /does not match its file type/],
+      ["a.png", large, 413, "ASSET_TOO_LARGE", /at most 20 MB. This file has 21 MB/],
+      ["half.glb", robot.subarray(0, 5000), 422, "ASSET_DAMAGED", /its end is missing.*Export it again/],
+    ];
+    for (const [name, data, status, code, message] of cases) {
+      const answer = await add(name, data);
+      expect([answer.status, answer.body.error.code], name).toEqual([status, code]);
+      expect(answer.body.error.message).toMatch(message);
+    }
+    expect(await assets()).toEqual(["robot.glb"]);
+  });
+
+  it("keeps every file in the project's own folder", async () => {
+    const { add, root, assets } = await adding();
+    for (const name of ["../../../out.png", "..\\..\\out.png", "/etc/out.png"])
+      expect((await add(name, PNG)).body.src, name).toBe("assets/out.png");
+    expect((await add("...png", PNG)).body.src).toBe("assets/file.png");
+    expect(await fs.readdir(root)).toEqual(["clip"]);
+    expect(await assets()).toEqual(["file.png", "out.png", "robot.glb"]);
+    // A link would lead out of it.
+    const outside = await tempDir();
+    await fs.rm(path.join(root, "clip/assets"), { recursive: true });
+    await fs.symlink(outside, path.join(root, "clip/assets"));
+    expect((await add("out.png", PNG)).status).toBe(403);
+    expect(await fs.readdir(outside)).toEqual([]);
+  });
+
+  it("refuses a body without a file, one over every limit, and another website", async () => {
+    const { app, at, add } = await adding();
+    const send = (init: RequestInit) => app.request(at("/files"), { method: "POST", ...init });
+    expect((await send({ headers: headers(), body: new FormData() })).status).toBe(422);
+    const huge = headers({ "content-length": String(101 * 1024 * 1024), "content-type": "image/png" });
+    expect((await send({ headers: huge, body: "x" })).status).toBe(413);
+    expect((await send({ headers: headers({ origin: "https://example.com" }), body: "x" })).status).toBe(403);
+    expect((await add("a.png", PNG)).status).toBe(201);
+  });
+
+  it("knows the files of work that was not saved, also after Studio stops", async () => {
+    const { call, open, send, restart, root } = await setup();
+    await fs.writeFile(path.join(root, "clip/assets/late.png"), PNG);
+    const text = SCENE.replace(
+      "nodes:\n",
+      "nodes:\n  - { id: late, type: image, space: 2d, src: assets/late.png }\n",
+    );
+    expect((await call("PUT", `${VIDEO}/draft`, { scene: change(SCENE, text), song: null })).status).toBe(
+      204,
+    );
+    await restart();
+    expect((await open()).files.map(({ src }) => src)).toEqual(["assets/robot.glb", "assets/late.png"]);
+    expect((await send("GET", `${VIDEO}/files/assets/late.png`)).status).toBe(200);
+  });
+});
+
 describe("a new video", () => {
   it("starts from an example without mistakes", async () => {
     const { call, root } = await setup();
@@ -470,6 +594,7 @@ describe("a team", () => {
       ["PUT", VIDEO, mine],
       ["PUT", `${VIDEO}/draft`, mine],
       ["DELETE", `${VIDEO}/draft`],
+      ["POST", `${VIDEO}/files`],
       ["POST", "/videos", { name: "new", title: "New" }],
     ] as const)
       expect((await viewer(method, at, body)).status, `${method} ${at}`).toBe(403);
@@ -481,6 +606,7 @@ describe("a team", () => {
       ["PUT", both, mine],
       ["PUT", `${both}/draft`, mine],
       ["DELETE", `${both}/draft`],
+      ["POST", `${both}/files`],
     ] as const)
       expect((await member(method, at, body)).status, `${method} ${at}`).toBe(403);
     expect((await member("PUT", `${VIDEO}/draft`, mine)).status).toBe(204);

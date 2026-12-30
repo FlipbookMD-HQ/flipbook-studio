@@ -34,4 +34,8 @@ export function renamePart(text: string, score: Score, index: number, to: string
 export const copyPart = (text: string, index: number, to: string): string =>
   rename(copyInSong(text, ["parts", index]), index + 1, to);
 
-export const removePart = (text: string, index: number): string => removeItemFromSong(text, ["parts", index]);
+export function removePart(text: string, index: number): string {
+  if ((valueAt(text, ["parts"]) as unknown[]).length < 2)
+    throw new Error(`parts.${index} cannot be removed from this file.`);
+  return removeItemFromSong(text, ["parts", index]);
+}

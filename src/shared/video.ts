@@ -39,3 +39,25 @@ export function trackFile(timing: string, audio: string): string {
   }
   return parts.join("/");
 }
+
+/** US-90: what can be added to a scene. The limits are the ones of Motion, in megabytes. */
+export const VIDEO_FILES = {
+  image: { endings: [".png", ".jpg", ".jpeg", ".webp"], limit: 20 },
+  character: { endings: [".glb"], limit: 100 },
+} as const;
+export type VideoFileKind = keyof typeof VIDEO_FILES;
+export const MB = 1024 * 1024;
+
+/** The kind of a file by its name, or null when a scene cannot use it. */
+export function kindOfFile(name: string): VideoFileKind | null {
+  const ending = /\.[^.]*$/.exec(name)?.[0].toLowerCase() ?? "";
+  const kinds = Object.entries(VIDEO_FILES) as [VideoFileKind, { endings: readonly string[] }][];
+  return kinds.find(([, { endings }]) => endings.includes(ending))?.[0] ?? null;
+}
+/** Why a file is too large, or null. */
+export function tooLargeFile(kind: VideoFileKind, bytes: number): string | null {
+  const { limit } = VIDEO_FILES[kind];
+  if (bytes <= limit * MB) return null;
+  const what = kind === "image" ? "A picture" : "A character";
+  return `${what} can have at most ${limit} MB. This file has ${Math.ceil(bytes / MB)} MB.`;
+}

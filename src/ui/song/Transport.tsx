@@ -8,7 +8,7 @@ import { SoundClient } from "./sound-client";
 
 /** Things that use the Space key themselves. A slider does not. */
 const USES_SPACE =
-  'input:not([type="range"]), textarea, select, button, summary, [contenteditable="true"], [role="textbox"]';
+  'input:not([type="range"]), textarea, select, button:not(.scene-handle), summary, [contenteditable="true"], [role="textbox"]';
 
 /** "0:03.2" */
 function precise(seconds: number): string {

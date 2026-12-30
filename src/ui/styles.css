@@ -4647,18 +4647,6 @@ a.button.primary:active,
   width: 100%;
   height: 37px;
 }
-.scene-objects {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 8px;
-  padding: 0;
-  list-style: none;
-}
-.scene-objects li {
-  padding: 10px 16px;
-  border: 1px solid var(--line, #d8d8d8);
-  border-radius: 10px;
-}
 /* US-89: the scene. Both formats have the same height, and fit side by side. */
 .scene-preview {
   margin: 16px 0 0;
@@ -4712,6 +4700,251 @@ a.button.primary:active,
   display: grid;
   place-items: center;
   color: #c9d2ee;
+}
+/* US-90: the picture and what is in it, side by side when there is room. */
+.video-bench[data-show="scene"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 350px;
+  gap: 24px;
+  align-items: start;
+}
+.video-bench[data-show="scene"] > .video-stage {
+  position: sticky;
+  top: calc(var(--header-h, 58px) + 8px);
+}
+.video-stage {
+  min-width: 0;
+}
+.video-bench[data-show="scene"] .transport {
+  position: static;
+}
+@media (max-width: 1100px) {
+  .video-bench[data-show="scene"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .video-bench[data-show="scene"] > .video-stage {
+    position: static;
+  }
+}
+.scene-problem {
+  margin: 12px 0 0;
+}
+.scene-pictures figure[data-placing] {
+  touch-action: none;
+  user-select: none;
+  cursor: default;
+}
+.scene-handles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.scene-pictures .scene-handles svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.scene-handles polygon {
+  fill: none;
+  stroke: #8fa4ff;
+  stroke-width: 1.5px;
+  /* Seen on light and dark pictures. */
+  filter: drop-shadow(0 0 1px #000);
+}
+.scene-handle:not(#_) {
+  position: absolute;
+  display: block;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  min-width: 0;
+  min-height: 0;
+  margin: -7px 0 0 -7px;
+  padding: 0;
+  border: 2px solid #5c5ce0;
+  border-radius: 3px;
+  background: #fff;
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.6);
+  pointer-events: auto;
+  touch-action: none;
+  transform: none;
+  cursor: grab;
+}
+/* Easier to hit than it looks. */
+.scene-handle::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+.scene-handle:not(#_)[data-busy] {
+  cursor: grabbing;
+}
+.scene-handle:not(#_):focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 1px;
+}
+.scene-handle.is-move:not(#_) {
+  border-radius: 50%;
+  background: #5c5ce0;
+  border-color: #fff;
+  cursor: move;
+}
+.scene-handle.is-turn:not(#_) {
+  border-radius: 50%;
+}
+.scene-handle.is-axis:not(#_) {
+  border-radius: 50%;
+}
+.scene-handle.is-corner:not(#_) {
+  cursor: nwse-resize;
+}
+.scene-handle.corner-1:not(#_),
+.scene-handle.corner-3:not(#_) {
+  cursor: nesw-resize;
+}
+.scene-axis {
+  position: absolute;
+  height: 3px;
+  margin-top: -1.5px;
+  transform-origin: 0 50%;
+}
+.scene-axis[data-axis="x"],
+.scene-handle:not(#_)[data-handle="x"] {
+  background: #ff6b6b;
+}
+.scene-axis[data-axis="y"],
+.scene-handle:not(#_)[data-handle="y"] {
+  background: #4ade80;
+}
+.scene-axis[data-axis="z"],
+.scene-handle:not(#_)[data-handle="z"] {
+  background: #60a5fa;
+}
+.scene-panel {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin-top: 16px;
+}
+.scene-panel > * {
+  margin: 0;
+}
+.scene-panel button:not(#_):not(.object-name) {
+  padding: 4px 10px;
+  font-size: 0.8rem;
+}
+.scene-add {
+  display: grid;
+  gap: 8px;
+}
+.scene-add > div,
+.object-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.scene-add > div > span {
+  width: 2.4rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.object-list {
+  max-height: 300px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--line, #d8d8d8);
+  border-radius: 12px;
+}
+.object-list h3 {
+  margin: 4px 8px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.object-list ul {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.object-list li {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.object-name:not(#_) {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: 0.9rem var(--sans);
+  text-align: left;
+}
+.object-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.object-name .muted {
+  font-size: 0.8rem;
+}
+.object-name:not(#_):hover {
+  background: var(--surface-hover);
+}
+.object-name:not(#_)[aria-pressed="true"] {
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+.object-list li[data-hidden] .object-name {
+  opacity: 0.6;
+}
+.node-settings h3 {
+  margin: 0 0 8px;
+}
+.node-fields,
+.scene-panel .song-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
+  align-items: start;
+}
+.node-fields .field {
+  margin-bottom: 8px;
+}
+.scene-panel .field input:not([type="range"]),
+.node-fields .field select,
+.node-fields .field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+.node-fields input[type="color"] {
+  height: 37px;
+}
+.node-fields .is-wide {
+  grid-column: 1 / -1;
+}
+.node-fields .field > span,
+.node-fields .field > label {
+  color: var(--text);
+  font: 600 0.85rem var(--sans);
+  letter-spacing: normal;
+  text-transform: none;
+}
+.node-file {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  overflow-wrap: anywhere;
 }
 .transport + .mode-tabs {
   margin-top: 16px;

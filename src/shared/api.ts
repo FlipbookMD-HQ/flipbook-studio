@@ -88,6 +88,9 @@ export const ERROR_CODES = [
   // US-87: videos.
   "VIDEO_NOT_FOUND",
   "VIDEO_EXISTS",
+  // US-90: files that are added to a video.
+  "ASSET_UNSUPPORTED",
+  "ASSET_DAMAGED",
   "SCENE_INVALID",
   "INTERNAL",
 ] as const;
@@ -206,6 +209,10 @@ export const VideoFileSchema = z.object({
   problem: SongIssueSchema.nullable(),
 });
 export type VideoFile = z.infer<typeof VideoFileSchema>;
+
+/** POST /api/videos/:id/files: a stored picture or character, with what is known about it. */
+export const AddVideoFileResponseSchema = z.object({ src: z.string(), file: VideoFileSchema });
+export type AddVideoFileResponse = z.infer<typeof AddVideoFileResponseSchema>;
 
 /** The scene or the song of a video, as it is on disk. */
 export const VideoTextSchema = z.object({
