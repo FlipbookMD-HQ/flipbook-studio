@@ -5351,7 +5351,54 @@ a.button.primary:active,
   margin: 0;
   padding: 26px 0 0;
   border-right: 1px solid var(--border-strong);
+}
+.track-names ul {
+  margin: 0;
+  padding: 0;
   list-style: none;
+}
+/* US-83: the tempo line. */
+.tempo-name {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  justify-content: center;
+  height: 72px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--line);
+}
+.tempo-line {
+  position: absolute;
+  top: 26px;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  height: 72px;
+  border-top: 1px solid var(--line);
+}
+.tempo-point:not(#_) {
+  position: absolute;
+  z-index: 1;
+  width: 16px;
+  height: 16px;
+  min-width: 0;
+  min-height: 0;
+  margin: -8px 0 0 -8px;
+  padding: 0;
+  border: 2px solid var(--text);
+  border-radius: 50%;
+  background: var(--accent-strong);
+  transition: none;
+  touch-action: none;
+  cursor: grab;
+}
+.tempo-point:not(#_):active {
+  cursor: grabbing;
+  transform: none;
+}
+.tempo-point:not(#_)[aria-pressed="true"] {
+  background: #ffd166;
 }
 .track-names li {
   box-sizing: border-box;

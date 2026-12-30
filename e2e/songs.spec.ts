@@ -21,8 +21,8 @@ test("creates a song, changes it, saves it and opens it again", async ({ page })
 
   const file = path.join(WORKSPACE, "first-light/track.score.yml");
   const before = await readFile(file, "utf8");
-  await page.getByLabel("Tempo").fill("96");
-  await page.getByLabel("Tempo").press("Enter");
+  await page.getByLabel("Tempo beats per minute").fill("96");
+  await page.getByLabel("Tempo beats per minute").press("Enter");
   await expect(page.getByTestId("save-state")).toHaveText("Not saved");
   await page.getByLabel("Scale").selectOption("dorian");
   await page.getByRole("button", { name: "Save" }).click();
@@ -33,7 +33,7 @@ test("creates a song, changes it, saves it and opens it again", async ({ page })
 
   await page.getByRole("link", { name: "Flipbook Studio home" }).click();
   await page.getByTestId("song-card").filter({ hasText: "First light" }).getByRole("link").click();
-  await expect(page.getByLabel("Tempo")).toHaveValue("96");
+  await expect(page.getByLabel("Tempo beats per minute")).toHaveValue("96");
   await expect(page.getByLabel("Scale")).toHaveValue("dorian");
 });
 
@@ -123,11 +123,11 @@ test("plays, jumps, repeats, changes the tempo while playing, and stops", async 
   await page.waitForTimeout(2600);
   await expect(page.getByTestId("song-position")).toContainText("Bar 2,");
 
-  await page.getByLabel("Tempo").fill("150");
-  await page.getByLabel("Tempo").press("Space");
+  await page.getByLabel("Tempo beats per minute").fill("150");
+  await page.getByLabel("Tempo beats per minute").press("Space");
   await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
-  await page.getByLabel("Tempo").fill("150");
-  await page.getByLabel("Tempo").press("Enter");
+  await page.getByLabel("Tempo beats per minute").fill("150");
+  await page.getByLabel("Tempo beats per minute").press("Enter");
   // At 150 beats a minute, the second bar is from 1.6 to 3.2 seconds. At the old tempo it starts at
   // 2.29, so an earlier place shows that the new sound plays.
   await expect(position).toHaveAttribute("max", "16");

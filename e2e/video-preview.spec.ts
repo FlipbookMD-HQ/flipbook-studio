@@ -181,8 +181,8 @@ test("plays the picture and the sound by one clock, also through changes", async
 
   // The song changes while it plays. The scene stays on the page.
   await page.getByRole("button", { name: "Song", exact: true }).click();
-  await page.getByLabel("Tempo").fill("90");
-  await page.getByLabel("Tempo").press("Enter");
+  await page.getByLabel("Tempo beats per minute").fill("90");
+  await page.getByLabel("Tempo beats per minute").press("Enter");
   await expect(stop(page)).toBeVisible();
   await expect(canvas(page)).toBeVisible();
   await page.getByRole("button", { name: "Back to start" }).click();
@@ -206,8 +206,8 @@ test("follows the open song without an export", async ({ page }) => {
   // 120 beats a minute, with a kick on every beat.
   expect([await at(1), await at(1.3)]).toEqual(["note", "rest"]);
   await page.getByRole("button", { name: "Song", exact: true }).click();
-  await page.getByLabel("Tempo").fill("100");
-  await page.getByLabel("Tempo").press("Enter");
+  await page.getByLabel("Tempo beats per minute").fill("100");
+  await page.getByLabel("Tempo beats per minute").press("Enter");
   // The marker stays on its beat, so it moves when the new tempo takes over: 1.3 · 120 / 100.
   await expect.poll(() => position(page)).toBeCloseTo(1.56, 2);
   expect(await at(1.2)).toBe("note");
@@ -341,7 +341,7 @@ test("on a busy computer, Song and other pages still open while it plays", async
   await play(page).click();
   await expect.poll(() => position(page)).toBeGreaterThan(0.3);
   await page.getByRole("button", { name: "Song", exact: true }).click();
-  await expect(page.getByLabel("Tempo")).toBeVisible({ timeout: 3000 });
+  await expect(page.getByLabel("Tempo beats per minute")).toBeVisible({ timeout: 3000 });
   await expect(stop(page)).toBeVisible();
   await page.getByRole("link", { name: "Themes" }).click();
   await expect(page.getByRole("heading", { name: "Themes", level: 1 })).toBeVisible({ timeout: 3000 });
