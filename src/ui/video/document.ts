@@ -5,6 +5,7 @@ import { knownOf } from "../../shared/video";
 import { addSeeds, renamed, SongEdits, type SongState } from "../song/document";
 import { removeFromSong, setInSong, type SongPath, type SongValue } from "../song/edit";
 import { History } from "../song/history";
+import { hasKeys, stretchKeys } from "./animations";
 
 export type Which = "scene" | "song";
 export interface ProjectTexts {
@@ -26,8 +27,15 @@ export interface ProjectState {
   score: Score | null;
   songIssues: readonly SongIssue[];
   tried: SongState["tried"];
+  /** US-68: the last step changed the tempo, and the keyframes kept their seconds. */
+  newTempo: NewTempo | null;
   canUndo: boolean;
   canRedo: boolean;
+}
+
+export interface NewTempo {
+  from: number;
+  to: number;
 }
 
 export interface ProjectSource {
@@ -45,6 +53,8 @@ export class ProjectDocument {
   #history = new History<Partial<ProjectTexts>>();
   readonly #names: ProjectSource["names"];
   #files: readonly VideoFile[];
+  #newTempo: NewTempo | null = null;
+  #lastDrag: string | null = null;
   #state: ProjectState;
   #listeners = new Set<() => void>();
 
@@ -53,7 +63,7 @@ export class ProjectDocument {
     this.#files = files;
     const read = this.#read(texts);
     const tried = read.score ? addSeeds(new Map(), read.score) : new Map<string, number[]>();
-    this.#state = { texts, ...read, tried, canUndo: false, canRedo: false };
+    this.#state = { texts, ...read, tried, newTempo: null, canUndo: false, canRedo: false };
   }
 
   readonly getState = (): ProjectState => this.#state;
@@ -128,8 +138,38 @@ export class ProjectDocument {
       },
       drag,
     );
+    this.#newTempo = this.#tempoAfter(read, drag);
+    this.#lastDrag = drag;
     this.#show(next, read);
     return null;
+  }
+
+  #tempoAfter({ score, scene: { scene } }: Read, drag: string | null): NewTempo | null {
+    const before = this.#state.score?.tempo;
+    if (!score || !before || !scene || !hasKeys(scene)) return null;
+    // Several tempos in one song cannot be changed here yet (US-83).
+    if (before.length !== 1 || score.tempo.length !== 1) return null;
+    const isSame = drag !== null && drag === this.#lastDrag;
+    const from = (isSame && this.#newTempo?.from) || before[0]!.bpm;
+    const to = score.tempo[0]!.bpm;
+    return from === to ? null : { from, to };
+  }
+  /** Moves the keyframes along with the beats. This belongs to the step that changed the tempo. */
+  moveKeysAlong(): string | null {
+    if (!this.#newTempo) return null;
+    const { texts } = this.#state;
+    const { from, to } = this.#newTempo;
+    const next = { ...texts, scene: stretchKeys(texts.scene, from / to) };
+    const read = this.#read(next);
+    if (!read.scene.scene) return read.scene.issues[0]!.hint;
+    this.#history.extend((step) => ({ scene: texts.scene, ...step }));
+    this.#newTempo = null;
+    this.#show(next, read);
+    return null;
+  }
+  keepKeys() {
+    this.#newTempo = null;
+    this.#show();
   }
 
   /** Undo and redo tell which texts came back, so that the page can show them. */
@@ -137,6 +177,7 @@ export class ProjectDocument {
   redo = (): Which[] => this.#step("redo");
   #step(way: "undo" | "redo"): Which[] {
     let which: Which[] = [];
+    this.#newTempo = null;
     this.#history[way]((step) => {
       const { texts } = this.#state;
       which = Object.keys(step) as Which[];
@@ -151,6 +192,7 @@ export class ProjectDocument {
   /** A file with a mistake was fixed in another program. This is not a step. */
   reload(change: Partial<ProjectTexts>) {
     const texts = { ...this.#state.texts, ...change };
+    this.#newTempo = null;
     this.#show(texts, this.#read(texts));
   }
 
@@ -174,6 +216,7 @@ export class ProjectDocument {
     this.#state = {
       ...{ texts, scene, score, songIssues },
       tried: score ? addSeeds(old ? renamed(before, old, score) : before, score) : before,
+      newTempo: this.#newTempo,
       canUndo: this.#history.canUndo,
       canRedo: this.#history.canRedo,
     };

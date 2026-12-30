@@ -66,6 +66,7 @@ export function ScenePanel({
   readOnly,
   objects,
   movement,
+  animations,
   onFile,
 }: {
   doc: ProjectDocument;
@@ -78,6 +79,8 @@ export function ScenePanel({
   objects: Objects;
   /** What can be done with an object that an animation moves. */
   movement: ReactNode;
+  /** What moves the selected object. */
+  animations: ReactNode;
   /** A file was stored. It must be known before the scene can use it. */
   onFile: (file: VideoFile) => void;
 }) {
@@ -259,6 +262,7 @@ export function ScenePanel({
             {...{ doc, video, scene, node, files, objects, movement }}
             onFile={() => choose(node.type === "image" ? "image" : "character", node.id)}
           />
+          {animations}
         </fieldset>
       ) : listed && !readOnly && (listed.type === "image" || listed.type === "character") ? (
         <button type="button" onClick={() => choose(listed.type as VideoFileKind, listed.id)}>
