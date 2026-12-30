@@ -16,6 +16,7 @@ import { ProjectDocument, type ProjectTexts, sameTexts, type Which } from "../vi
 import { Movement } from "../video/Movement";
 import { Animations } from "../video/AnimationPanel";
 import { ExportVideos } from "../video/ExportVideos";
+import { type ExportWish, SendToDeck } from "../video/SendToDeck";
 import { Keyframes, TempoOffer } from "../video/Keyframes";
 import { TIMING } from "../video/animations";
 import { useObjects } from "../video/objects";
@@ -227,7 +228,10 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
   const redo = () => step(doc.redo());
   const latest = useCallback(() => doc.getState().texts, [doc]);
   useEditing({ text: texts, latest, saver, settleRef, readOnly, undo, redo });
-  const [exporting, setExporting] = useState<Which | null>(null);
+  const [exporting, setExporting] = useState<Which | "deck" | null>(null);
+  const [wish, setWish] = useState<ExportWish | null>(null);
+  /** What was just typed for the song may still be on its way. */
+  const afterTyping = (open: () => void) => (settleRef.current ? settleRef.current(open) : open());
 
   // US-90: files that were added here, and files of objects that Undo can bring back. The server only
   // tells about the ones that are saved, or kept in a recovery copy.
@@ -305,14 +309,17 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
           ) : null}
           <button
             type="button"
-            onClick={() => {
-              const open = () => setExporting("scene");
-              // What was just typed for the song may still be on its way.
-              if (settleRef.current) settleRef.current(open);
-              else open();
-            }}
+            onClick={() =>
+              afterTyping(() => {
+                setWish(null);
+                setExporting("scene");
+              })
+            }
           >
             Export videos
+          </button>
+          <button type="button" onClick={() => afterTyping(() => setExporting("deck"))}>
+            Send to a deck
           </button>
         </EditingActions>
       }
@@ -329,6 +336,19 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
           source={{ ...saver.exportSource(texts, (hash) => hash), hash: saved.hash, dirty, away }}
           isSilent={texts.song !== null && scene.scene !== null && !filesOf(texts.scene).some(isTiming)}
           onSound={() => doc.setInScene(["timing"], TIMING)}
+          wish={wish}
+          onSend={() => setExporting("deck")}
+          onClose={() => setExporting(null)}
+        />
+      ) : null}
+      {exporting === "deck" ? (
+        <SendToDeck
+          id={video.id}
+          dirty={dirty}
+          onExport={(wish) => {
+            setWish(wish);
+            setExporting("scene");
+          }}
           onClose={() => setExporting(null)}
         />
       ) : null}

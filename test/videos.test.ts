@@ -615,6 +615,7 @@ describe("a team", () => {
       ["DELETE", `${VIDEO}/draft`],
       ["POST", `${VIDEO}/files`],
       ["POST", `${VIDEO}/exports`, wanted],
+      ["POST", `${VIDEO}/send`, { file: "main-16x9.mp4", deckId: idOf("both"), existing: "replace" }],
       ["POST", "/videos", { name: "new", title: "New" }],
     ] as const)
       expect((await viewer(method, at, body)).status, `${method} ${at}`).toBe(403);
@@ -629,6 +630,10 @@ describe("a team", () => {
       ["POST", `${both}/files`],
       ["GET", `${both}/exports`],
       ["POST", `${both}/exports`, wanted],
+      ["GET", `${both}/send`],
+      ["POST", `${both}/send`, { file: "main-16x9.mp4", deckId: idOf("both"), existing: "replace" }],
+      // US-74: their own video, but not their deck.
+      ["POST", `${VIDEO}/send`, { file: "main-16x9.mp4", deckId: idOf("both"), existing: "replace" }],
     ] as const)
       expect((await member(method, at, body)).status, `${method} ${at}`).toBe(403);
     expect((await member("DELETE", `/jobs/${running.id}`)).status).toBe(200);

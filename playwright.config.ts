@@ -24,7 +24,7 @@ const IN_ALL = [
 const IN_FIREFOX = process.env.CI ? ["sound.spec.ts"] : IN_ALL;
 
 // US-88: these make real videos, which keeps the whole computer busy. Other tests are timed, so they go first.
-const EXPORTS = ["video-export.spec.ts", "video-walk.spec.ts"];
+const EXPORTS = ["video-export.spec.ts", "video-send.spec.ts", "video-walk.spec.ts"];
 
 export default defineConfig({
   testDir: "e2e",

@@ -57,6 +57,7 @@ async function defaults(root: string, deck: DeckEntry): Promise<ExportsInfo["def
     outputDir: output ? await workspaceRelative(root, path.resolve(deckRoot(deck), output)) : null,
     outputBase: `exports/${deckName(deck)}`,
     duration: Number.isFinite(duration) && duration > 0 ? duration : null,
+    audio: exp.audio !== false,
   };
 }
 
@@ -136,6 +137,7 @@ export async function startExport(
       preset: request.preset,
       outputDir,
       ...(request.duration != null ? { duration: request.duration } : {}),
+      ...(request.audio != null ? { audio: request.audio } : {}),
     });
   } catch (error) {
     throw new StudioError(422, "VALIDATION_FAILED", (error as Error).message);

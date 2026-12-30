@@ -222,6 +222,7 @@ function ExportDialog({ deckId, info, onClose }: { deckId: string; info: Exports
   const folderFor = (name: string, kind: string) =>
     defaults.outputDir ?? `${defaults.outputBase}/${name}-${kind}`;
   const [outputDir, setOutputDir] = useState(folderFor(preset, format));
+  const [audio, setAudio] = useState(info.defaults.audio);
   const [folderEdited, setFolderEdited] = useState(false);
   const [job, setJob] = useState<ExportJob | null>(info.job);
   const [error, setError] = useState<ApiError | null>(null);
@@ -262,7 +263,12 @@ function ExportDialog({ deckId, info, onClose }: { deckId: string; info: Exports
 
   const start = async () => {
     setError(null);
-    const request: ExportRequest = { preset, format, outputDir, ...(format === "video" ? { duration } : {}) };
+    const request: ExportRequest = {
+      preset,
+      format,
+      outputDir,
+      ...(format === "video" ? { duration, audio } : {}),
+    };
     try {
       const { jobId: id } = await startExport(deckId, request);
       setJob({
@@ -341,6 +347,17 @@ function ExportDialog({ deckId, info, onClose }: { deckId: string; info: Exports
               onChange={(event) => setDuration(Number(event.target.value))}
               disabled={running}
             />
+          </label>
+        ) : null}
+        {format === "video" ? (
+          <label className="choice">
+            <input
+              type="checkbox"
+              checked={audio}
+              onChange={(event) => setAudio(event.target.checked)}
+              disabled={running}
+            />{" "}
+            With the sound of its clips
           </label>
         ) : null}
         <label className="field">
