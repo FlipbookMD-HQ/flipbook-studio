@@ -23,13 +23,23 @@ const IN_ALL = [
 // US-89, US-90, US-91, US-68: on GitHub, Firefox shows no scene and plays no sound, so it checks videos only on a developer's computer.
 const IN_FIREFOX = process.env.CI ? ["sound.spec.ts"] : IN_ALL;
 
+// US-88: these make real videos, which keeps the whole computer busy. Other tests are timed, so they go first.
+const EXPORTS = ["video-export.spec.ts", "video-walk.spec.ts"];
+
 export default defineConfig({
   testDir: "e2e",
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: EXPORTS },
     // US-80, US-89, US-90, US-91, US-68: sound and scenes are made by the browser itself, so they are checked in all three.
     { name: "firefox", use: { ...devices["Desktop Firefox"] }, testMatch: IN_FIREFOX },
     { name: "webkit", use: { ...devices["Desktop Safari"] }, testMatch: IN_ALL },
+    // To run only these: `npx playwright test --project=exports --no-deps`.
+    {
+      name: "exports",
+      use: { ...devices["Desktop Chrome"] },
+      testMatch: EXPORTS,
+      dependencies: ["chromium", "firefox", "webkit"],
+    },
   ],
   webServer: [
     studio("fixtures/ws", 4391),
