@@ -80,15 +80,19 @@ const seek = (page: Page, time: number) =>
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, String(value));
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }, time);
-/** The picture at a time, without the handles. */
-async function pictureAt(page: Page, time: number) {
-  await seek(page, time);
+/** Waits until the picture shows a time. */
+async function drawnAt(page: Page, time: number) {
   // Without a graphics card, the picture can come later than the marker.
   await expect
     .poll(async () => Math.abs(Number(await canvas(page).getAttribute("data-time")) - time), {
       timeout: 15_000,
     })
     .toBeLessThan(0.05);
+}
+/** The picture at a time, without the handles. */
+async function pictureAt(page: Page, time: number) {
+  await seek(page, time);
+  await drawnAt(page, time);
   await page.waitForTimeout(250);
   // Between two pixels, a picture can be one pixel higher.
   await page.evaluate(() => {
@@ -318,6 +322,7 @@ test("a drag in the picture changes the keyframe at the marker, or adds one", as
   await drag(0, -0.25);
   await expect(page.getByTestId("lane-position").locator(".key")).toHaveCount(2);
   await seek(page, 2);
+  await drawnAt(page, 2);
   await page.waitForTimeout(200);
   await drag(0, 0.25);
   await expect(page.getByTestId("lane-position").locator(".key")).toHaveCount(3);

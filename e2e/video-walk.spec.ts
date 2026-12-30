@@ -34,7 +34,7 @@ async function streams(file: string) {
   return JSON.parse(stdout) as { streams: object[]; format: { duration: string } };
 }
 
-test("makes a video from start to export, and opens it again", async ({ page }) => {
+test("makes a video from start to export, and opens it again", { tag: "@export" }, async ({ page }) => {
   test.setTimeout(180_000);
   // Create.
   await page.goto(studio.url);

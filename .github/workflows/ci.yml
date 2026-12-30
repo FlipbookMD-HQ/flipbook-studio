@@ -85,7 +85,11 @@ jobs:
         run: npm run build
 
       - name: Run Playwright
-        run: npm run e2e
+        run: npm run e2e -- --grep-invert @export
+
+      # US-88: these keep the whole computer busy, which would make the live previews of other tests late.
+      - name: Run Playwright for exports
+        run: npm run e2e -- --grep @export --workers=1
 
       - name: Upload the Playwright report
         if: failure()
