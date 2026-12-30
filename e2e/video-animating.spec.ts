@@ -83,6 +83,12 @@ const seek = (page: Page, time: number) =>
 /** The picture at a time, without the handles. */
 async function pictureAt(page: Page, time: number) {
   await seek(page, time);
+  // Without a graphics card, the picture can come later than the marker.
+  await expect
+    .poll(async () => Math.abs(Number(await canvas(page).getAttribute("data-time")) - time), {
+      timeout: 15_000,
+    })
+    .toBeLessThan(0.05);
   await page.waitForTimeout(250);
   // Between two pixels, a picture can be one pixel higher.
   await page.evaluate(() => {
