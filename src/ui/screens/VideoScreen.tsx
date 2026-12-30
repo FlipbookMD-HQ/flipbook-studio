@@ -265,6 +265,7 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
   const objects = useObjects(doc, texts.scene, scene.scene !== null);
   const canPlace = shown === "scene" && scene.scene !== null;
   const { selected, select, movesWhole, explain, remove, problem } = objects;
+  const { scope, setScope, tool, reportOutside } = objects;
   const animated = problem && "animated" in problem ? problem.animated : null;
   const seconds = scene.scene?.duration ?? score?.duration;
   return (
@@ -318,7 +319,15 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
               timing={sound.timing}
               player={sound.player}
               isOld={!scene.scene}
-              placing={canPlace ? { doc, selected, select, readOnly, movesWhole, explain, remove } : null}
+              placing={
+                canPlace
+                  ? {
+                      ...{ doc, selected, select, readOnly, movesWhole, explain, remove },
+                      ...{ scope, setScope, tool, reportOutside },
+                    }
+                  : null
+              }
+              outside={objects.outside}
               fit={objects.fit}
             />
           ) : null}

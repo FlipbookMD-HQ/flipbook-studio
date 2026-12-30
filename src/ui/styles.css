@@ -4786,6 +4786,8 @@ a.button.primary:active,
   outline-offset: 1px;
 }
 .scene-handle.is-move:not(#_) {
+  /* On a small object, the corners would cover it. */
+  z-index: 1;
   border-radius: 50%;
   background: #5c5ce0;
   border-color: #fff;
@@ -4821,6 +4823,40 @@ a.button.primary:active,
 .scene-axis[data-axis="z"],
 .scene-handle:not(#_)[data-handle="z"] {
   background: #60a5fa;
+}
+.camera-tool:not(#_) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 2px dashed #8fa4ff;
+  border-radius: 8px;
+  background: none;
+  transform: none;
+  touch-action: none;
+  cursor: grab;
+}
+.camera-tool:not(#_)[data-busy] {
+  cursor: grabbing;
+}
+.scene-outside,
+.format-differs {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+}
+.scene-scope,
+.camera-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.scene-panel button:not(#_)[aria-pressed="true"] {
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+.camera-panel .is-wide {
+  grid-column: 1 / -1;
 }
 .scene-panel {
   display: grid;

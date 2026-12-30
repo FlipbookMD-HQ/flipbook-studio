@@ -6,10 +6,11 @@ import { ChoiceField, NumberField, TextField } from "../song/fields";
 import { ratioOf } from "./add-file";
 import type { ProjectDocument } from "./document";
 import { DEFAULT_TEXT_SIZE } from "./handles";
-import { FORMAT_NAMES, KINDS } from "./ObjectList";
+import { Differences, FormatSettings } from "./FormatSettings";
+import { KINDS } from "./ObjectList";
 import { changeGroup, clearField, moveBy, positionsOf, renameNode, setField, withInside } from "./nodes";
 import type { Objects } from "./objects";
-import { FORMATS, isAnimated, tidy } from "./placement";
+import { isAnimated, tidy } from "./placement";
 
 /** A color. Every time its window opens is one step for Undo. */
 let picks = 0;
@@ -124,11 +125,7 @@ export function NodeSettings({
       field
     );
 
-  const { own, layouts } = positionsOf(scene, id);
-  const elsewhere = FORMATS.flatMap((format) => {
-    const position = layouts[format];
-    return position ? [`${FORMAT_NAMES[format]}: ${position.map(tidy).join(", ")}`] : [];
-  });
+  const { own } = positionsOf(scene, id);
   const rotation = node.rotation ?? [0, 0, 0];
   const { nodes } = objects;
   const inside = withInside(nodes, id).map((other) => other.id);
@@ -163,12 +160,27 @@ export function NodeSettings({
     />,
   );
 
+  const title = (
+    <h3>
+      {id} <span className="muted">{KINDS[type]}</span>
+    </h3>
+  );
+  if (objects.scope !== "both") {
+    return (
+      <div className="node-settings" data-testid="node-settings">
+        {title}
+        <div className="node-fields">
+          <FormatSettings {...{ doc, scene, node, movement }} format={objects.scope} />
+          <Differences {...{ doc, scene, id }} />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="node-settings" data-testid="node-settings">
-      <h3>
-        {id} <span className="muted">{KINDS[type]}</span>
-      </h3>
+      {title}
       <div className="node-fields">
+        <Differences {...{ doc, scene, id }} />
         {type === "text" ? (
           <>
             <TextArea value={node.text ?? ""} onChange={(value, drag) => set("text", value, drag)} />
@@ -307,12 +319,6 @@ export function NodeSettings({
               )),
             )}
         {animated("position") ? <div className="field is-wide">{movement}</div> : null}
-        {elsewhere.length && !animated("position") ? (
-          <small className="hint is-wide">
-            It has its own place in {elsewhere.join(" and ")}. A change here moves it there by the same
-            distance.
-          </small>
-        ) : null}
         {type === "light"
           ? null
           : still(
