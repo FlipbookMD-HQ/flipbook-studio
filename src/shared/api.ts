@@ -92,6 +92,9 @@ export const ERROR_CODES = [
   "ASSET_UNSUPPORTED",
   "ASSET_DAMAGED",
   "SCENE_INVALID",
+  // US-88: what an export of videos needs.
+  "FFMPEG_MISSING",
+  "CHROMIUM_MISSING",
   "INTERNAL",
 ] as const;
 
@@ -579,14 +582,24 @@ export const ExportRequestSchema = z.object({
 });
 export type ExportRequest = z.infer<typeof ExportRequestSchema>;
 
+/** US-88: the parts of a video export, in their order. */
+export const ExportStepSchema = z.enum(["song", "9x16", "16x9"]);
+export type ExportStep = z.infer<typeof ExportStepSchema>;
+const ExportProgressSchema = z.object({
+  /** Only for videos. The numbers count within the step. */
+  step: ExportStepSchema.optional(),
+  done: z.number(),
+  total: z.number(),
+});
 export const ExportJobSchema = z.object({
   id: z.string(),
-  /** The deck or, for a song export, the song. A folder can be both, with one ID. */
+  /** The deck or, for other exports, the song or video. A folder can be all of them, with one ID. */
   deckId: z.string(),
   preset: z.string(),
-  format: z.enum(["png", "video", "song"]),
+  /** "video" is a deck as a video, and "scene" is a video project (US-88). */
+  format: z.enum(["png", "video", "song", "scene"]),
   state: z.enum(["running", "done", "failed", "cancelled"]),
-  progress: z.object({ done: z.number(), total: z.number() }),
+  progress: ExportProgressSchema,
   /** Workspace-relative output folder. */
   outputDir: z.string().nullable(),
   files: z.array(z.string()),
@@ -598,7 +611,7 @@ export type ExportJob = z.infer<typeof ExportJobSchema>;
 
 /** SSE events on GET /api/jobs/:id/events. A new connection first gets the current state. */
 export const JobEventSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("progress"), done: z.number(), total: z.number() }),
+  ExportProgressSchema.extend({ type: z.literal("progress") }),
   z.object({
     type: z.literal("done"),
     outputDir: z.string(),
@@ -606,9 +619,26 @@ export const JobEventSchema = z.discriminatedUnion("type", [
     warnings: z.array(SongIssueSchema).optional(),
   }),
   z.object({ type: z.literal("cancelled"), outputDir: z.string(), files: z.array(z.string()) }),
-  z.object({ type: z.literal("failed"), error: ApiErrorSchema }),
+  /** `files` are the videos that were finished before. */
+  z.object({ type: z.literal("failed"), error: ApiErrorSchema, files: z.array(z.string()).optional() }),
 ]);
 export type JobEvent = z.infer<typeof JobEventSchema>;
+
+/** US-88: POST /api/videos/:id/exports. The fingerprints are the ones of the saved files. */
+export const ExportVideoRequestSchema = z.object({
+  sceneHash: z.string(),
+  /** Null for a project without a song. */
+  songHash: z.string().nullable(),
+  formats: z.array(z.enum(["9x16", "16x9"])).min(1),
+  quality: z.enum(["high", "small"]),
+});
+export type ExportVideoRequest = z.infer<typeof ExportVideoRequestSchema>;
+/** GET /api/videos/:id/exports: the running or last export, and what has to be installed first. */
+export const VideoExportsInfoSchema = z.object({
+  job: ExportJobSchema.nullable(),
+  missing: z.array(SongIssueSchema),
+});
+export type VideoExportsInfo = z.infer<typeof VideoExportsInfoSchema>;
 
 /** GET /api/decks/:id/exports: what the export dialog needs, and the deck's job to reconnect to. */
 export const ExportsInfoSchema = z.object({

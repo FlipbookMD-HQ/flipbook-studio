@@ -52,6 +52,15 @@ jobs:
       - name: Check types
         run: npm run typecheck
 
+      # US-88: export tests make real videos.
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install the browser for exports
+        run: npx playwright install --with-deps chromium
+
       - name: Run unit tests
         run: npm test
 

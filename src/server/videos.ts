@@ -59,7 +59,7 @@ const invalidScene = (issues: SongIssue[]) =>
     details: { issues },
   });
 
-async function findVideo(root: string, id: string) {
+export async function findVideo(root: string, id: string) {
   const video = (await findVideos(root)).find((entry) => encodeDeckId(entry.relative) === id);
   if (!video) throw new StudioError(404, "VIDEO_NOT_FOUND", "This video is no longer in the workspace.");
   return video;
@@ -245,6 +245,44 @@ export async function createVideo(root: string, { name, title }: CreateVideoRequ
 export async function videoDraftKey(root: string, id: string, user: string): Promise<DraftKey> {
   const { relative } = await findVideo(root, id);
   return { workspace: await fs.realpath(root), song: relative, user };
+}
+
+/** A saved project without mistakes, as it is exported. */
+export interface ReadyVideo {
+  path: string;
+  /** The project folder, without links. */
+  root: string;
+  scene: { file: string; text: string };
+  score: Score | null;
+  /** The timing file that the scene names, if any. Without it, a video has no sound. */
+  timing: string | null;
+}
+/** US-88: the versions with these fingerprints, when they can be exported. */
+export async function videoForExport(
+  root: string,
+  id: string,
+  hashes: { sceneHash: string; songHash: string | null },
+): Promise<ReadyVideo> {
+  const video = await openVideo(await findVideo(root, id));
+  const { detail } = await readVideo(video);
+  const { scene, song, files } = detail;
+  const changed = [
+    ...(scene.hash === hashes.sceneHash ? [] : [scene.file]),
+    ...((song?.hash ?? null) === hashes.songHash ? [] : [song?.file ?? PROJECT_FILE]),
+  ];
+  if (changed.length) {
+    const message = `${changed.join(" and ")} changed outside Studio since you opened it.`;
+    throw new StudioError(409, "FILE_CONFLICT", message, { path: changed[0]! });
+  }
+  if (song?.issues.length) throw invalidSong(song.issues);
+  const issues = [...video.issues, ...scene.issues, ...files.flatMap(({ problem }) => problem ?? [])];
+  if (issues.length) throw invalidScene(issues);
+  const score = song && (await scoreEngine()).parse(song.text, song.file).score;
+  return {
+    ...{ path: video.relative, root: video.root },
+    ...{ scene: { file: scene.file, text: scene.text }, score: score ?? null },
+    timing: filesOf(scene.text).find(({ type }) => type === "timing")?.src ?? null,
+  };
 }
 
 /** Saves of one project go one after another, so two of them cannot mix their files. */

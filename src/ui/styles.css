@@ -5614,3 +5614,19 @@ a.button.primary:active,
   width: 100%;
   accent-color: var(--accent-strong);
 }
+/* US-88: the window for exporting videos. */
+.export-choice {
+  margin-bottom: 1rem;
+}
+.export-choice legend {
+  padding: 0;
+  font-weight: 600;
+}
+.export-progress {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+.export-progress progress {
+  flex: 1;
+}

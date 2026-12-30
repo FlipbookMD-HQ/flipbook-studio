@@ -114,7 +114,7 @@ const nodeIn = (text: string, id: string) =>
   (valueAt(text, ["nodes"]) as unknown as SceneNode[]).find((node) => node.id === id)!;
 
 /** Where the CLI writes the track of a song. Studio itself follows the open song. */
-const TIMING = "build/beats.json";
+export const TIMING = "build/beats.json";
 function put(text: string, animation: Fields, index?: number): string {
   if (animation.on !== undefined && !(valueAt(text, []) as Fields).timing)
     text = setInSong(text, ["timing"], TIMING);

@@ -33,6 +33,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # US-88: export tests make real videos. Another test has a PATH without ffmpeg, which is /usr/bin.
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo mv /usr/bin/ffmpeg /usr/bin/ffprobe /usr/local/bin/
+
+      - name: Install the browser for exports
+        run: npx playwright install --with-deps chromium
+
       - name: Lint
         run: npm run lint
 
@@ -60,6 +70,13 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # US-88: export tests make real videos. Another test has a PATH without ffmpeg, which is /usr/bin.
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo mv /usr/bin/ffmpeg /usr/bin/ffprobe /usr/local/bin/
 
       - name: Install the browsers
         run: npx playwright install --with-deps chromium firefox webkit

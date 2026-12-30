@@ -140,6 +140,7 @@ A video is a Flipbook Motion project: a folder with a `project.yml` that names a
 - **Outside the picture:** the list and a line under the pictures name objects that are not seen at this moment. It is only a hint, because some scenes do this on purpose.
 - **An object that an animation moves** cannot be dragged. Studio offers to move a group around it, or its whole movement.
 - **On a slow computer** the preview leaves out pictures, never sound. The exported videos have every picture.
+- **Export videos** saves your work, makes the music again and writes a vertical and a horizontal video into the project's `build` folder. You can choose one of them, or a smaller file. It needs ffmpeg and Chromium, and shows how to install what is missing. You can close the page: the export goes on, and the window shows it again. A cancelled or failed export leaves only complete videos. On the same computer, the files are the same as those of `flipbook motion export`.
 - **Scene** and **Song** switch between the two. They share one Undo and one Save, and Studio never saves only half of a change.
 - **A mistake in one file** does not stop you from working on the other. Studio shows the line and how to fix it, and leaves the file alone.
 - **Studio shows the first scene** of a project, and says how many others there are.

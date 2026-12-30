@@ -109,12 +109,12 @@ export class Saver<Text, Hash> {
   }
 
   /** Saving for the export window. It shows a refused save itself, so the page does not. */
-  exportSource(text: Text, songHash: (hash: Hash) => string) {
+  exportSource<Part>(text: Text, partOf: (hash: Hash) => Part) {
     return {
       save: async (signal: AbortSignal) => {
         const { saved, conflict, error } = await this.saveNow(text, signal);
         if (error) this.dismiss();
-        return { hash: songHash(saved.hash), conflict, error };
+        return { hash: partOf(saved.hash), conflict, error };
       },
       changedOutside: () => this.changedOutside(),
     };
