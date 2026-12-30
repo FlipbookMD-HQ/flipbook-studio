@@ -25,6 +25,13 @@ export class History<Step> {
     this.#redo = [];
   }
 
+  /** US-68: more was changed in the last step. */
+  extend(change: (step: Step) => Step) {
+    const step = this.#undo.pop();
+    if (step !== undefined) this.#undo.push(change(step));
+    this.#drag = null;
+  }
+
   /** `swap` puts a step in place, and returns what was there. */
   undo(swap: (step: Step) => Step) {
     this.#move(this.#undo, this.#redo, swap);

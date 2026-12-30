@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type PointerEvent, type RefObject, useEffect, useRef, useState } from "react";
 import type { Format, Scene, SceneNode, Stage } from "@flipbook-md/motion/browser";
 import type { Tool } from "./camera";
+import { type Key, keyAt, setKey, valueOfKeys } from "./animations";
 import type { ProjectDocument } from "./document";
 import {
   type Axis,
@@ -28,7 +29,7 @@ import {
   scaleIn,
   setField,
 } from "./nodes";
-import { isAnimated } from "./placement";
+import { isAnimated, isKeyed, tidy } from "./placement";
 
 /** What the page needs for changing the scene in the picture. */
 export interface Placing {
@@ -44,6 +45,9 @@ export interface Placing {
   /** The format that a change is for, or both. */
   scope: Format | "both";
   setScope: (scope: Format | "both") => void;
+  /** US-68: a drag changes the keyframe at the marker. */
+  dragsKeys: boolean;
+  timeNow: () => number;
   /** The camera is changed in the picture, instead of the objects. */
   tool: Tool | null;
   reportOutside: (format: Format, ids: readonly string[]) => void;
@@ -82,6 +86,8 @@ function changeFor(
   stage: Stage,
   format: Format,
   isOnlyHere: boolean,
+  /** The time of the keyframe that a drag changes, or null. */
+  keyTime: number | null,
 ) {
   const [{ id }, ratio] = [node, RATIO[format]];
   const set = (field: string, value: number | number[], name: string) =>
@@ -116,6 +122,17 @@ function changeFor(
     };
   }
   const axis = handle === "move" ? undefined : handle;
+  if (keyTime !== null) {
+    const index = scene.animations.findIndex((own) => own.node === id && own.property === "position");
+    const { keys } = scene.animations[index] as { keys: Key[] };
+    const at = keyAt(keys, keyTime, scene.fps);
+    const value = (keys[at]?.value ?? valueOfKeys(keys, keyTime)) as number[];
+    return ({ from, to, handles, name }: Drag) => {
+      const next = dragged(stage, id, handles, [to[0] - from[0], to[1] - from[1]], ratio, axis);
+      const place = value.map((old, i) => tidy(old + next[i]! - handles.position[i]!));
+      return doc.editScene((text) => setKey(text, index, keyTime, place, scene.fps), name);
+    };
+  }
   const start = positionsOf(scene, id);
   const movement: Movement = isAnimated(scene, id, "position")
     ? movementOf(doc.getState().texts.scene, id)
@@ -133,12 +150,18 @@ function changeFor(
 }
 
 /** Why an object cannot be changed with a handle, or null. */
-function refusal(handle: Handle, scene: Scene, node: SceneNode, movesWhole: boolean): Problem | null {
+function refusal(
+  handle: Handle,
+  scene: Scene,
+  node: SceneNode,
+  { movesWhole, dragsKeys, scope }: Placing,
+): Problem | null {
   const { id } = node;
   if (handle === "turn")
     return isAnimated(scene, id, "rotation") ? { text: `An animation decides how ${id} is turned.` } : null;
   if (handle === "corner" || handle === "width" || handle === "height") return null;
-  return isAnimated(scene, id, "position") && !movesWhole ? { animated: id } : null;
+  if (dragsKeys && scope === "both" && isKeyed(scene, id, "position")) return null;
+  return isAnimated(scene, id, "position") && movesWhole !== id ? { animated: id } : null;
 }
 
 /** The object, or a group around it, that is selected. */
@@ -197,10 +220,26 @@ export function usePlacing({
     const node = newest.current.nodes.find((node) => node.id === id);
     const handles = node && handlesOf(stage, node, format);
     if (!node || !handles) return false;
+    const isKey =
+      placing.dragsKeys &&
+      placing.scope === "both" &&
+      placing.movesWhole !== id &&
+      isKeyed(newest.current, id, "position") &&
+      ["move", "x", "y", "z"].includes(handle);
+    const keyTime = isKey ? Math.min(placing.timeNow(), newest.current.duration) : null;
     drag.current = {
       ...{ handle, node, handles, from, to: from, isRough: false, hasMoved: false, waiting: null },
       name: `place ${++changes}`,
-      apply: changeFor(handle, placing.doc, newest.current, node, stage, format, placing.scope === format),
+      apply: changeFor(
+        handle,
+        placing.doc,
+        newest.current,
+        node,
+        stage,
+        format,
+        placing.scope === format,
+        keyTime,
+      ),
       ...(click === undefined ? {} : { click }),
     };
     return true;
@@ -217,7 +256,7 @@ export function usePlacing({
       if (way < STILL) return;
       const problem: Problem | null =
         placing.scope === "both" || placing.scope === format
-          ? refusal(now.handle, newest.current, now.node, placing.movesWhole === now.node.id)
+          ? refusal(now.handle, newest.current, now.node, placing)
           : { text: "Only the other format changes now. Choose “Both formats” to move something here." };
       if (problem) {
         drag.current = null;
@@ -293,7 +332,7 @@ export function usePlacing({
     if (!event.repeat) key.current = `key ${++changes}`;
     const node = newest.current.nodes.find(({ id }) => id === placing.selected);
     if (!node) return;
-    const problem = refusal(handle, newest.current, node, placing.movesWhole === node.id);
+    const problem = refusal(handle, newest.current, node, placing);
     if (problem) return placing.explain(problem);
     if (!begin(handle, node.id, at)) return;
     const now = drag.current!;

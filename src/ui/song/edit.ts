@@ -32,6 +32,9 @@ const ORDERS: readonly (readonly string[])[] = [
     ...["scale", "size", "textSize", "align", "intensity", "color", "opacity", "visible"],
   ],
   ["camera", "nodes"],
+  // US-68: an animation of a scene, and one of its keyframes.
+  ["target", "on", "every", "offset", "part", "clip", "from", "to", "length", "ease", "keys"],
+  ["time", "value", "ease"],
 ];
 
 /** Text that YAML would read as something else than text. */
@@ -41,7 +44,10 @@ const RESERVED = /^(true|false|null|yes|no|on|off|y|n)$/i;
 export function inline(value: SongValue): string {
   if (Array.isArray(value)) return `[${value.map(inline).join(", ")}]`;
   if (typeof value === "object") {
-    const fields = Object.entries(value).map(([key, item]) => `${inline(key)}: ${inline(item)}`);
+    const fields = Object.entries(value).map(
+      // US-68: scenes use "on" as a name everywhere, and Motion reads it as one.
+      ([key, item]) => `${key === "on" ? key : inline(key)}: ${inline(item)}`,
+    );
     return fields.length ? `{ ${fields.join(", ")} }` : "{}";
   }
   if (typeof value !== "string") return String(value);

@@ -13,7 +13,10 @@ import { Transport } from "../song/Transport";
 import { Unsaved } from "../song/Unsaved";
 import { ProjectDocument, type ProjectTexts, sameTexts, type Which } from "../video/document";
 import { Movement } from "../video/Movement";
+import { Animations } from "../video/AnimationPanel";
+import { Keyframes, TempoOffer } from "../video/Keyframes";
 import { useObjects } from "../video/objects";
+import { knownOf } from "../../shared/video";
 import { useVideoSound } from "../video/playing";
 import { ScenePanel } from "../video/ScenePanel";
 import { ScenePreview } from "../video/ScenePreview";
@@ -200,7 +203,7 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
     return new Saver(videoServer(video.id), opened, { text: texts, copied: restored && texts }, sameTexts);
   });
   const state = useSyncExternalStore(doc.subscribe, doc.getState);
-  const { texts, scene, score, songIssues, tried, canUndo, canRedo } = state;
+  const { texts, scene, score, songIssues, tried, canUndo, canRedo, newTempo } = state;
   const saving = useSyncExternalStore(saver.subscribe, saver.getState);
   const { saved, away, conflict, error } = saving;
   const dirty = !saver.isSaved(texts);
@@ -265,7 +268,18 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
   const objects = useObjects(doc, texts.scene, scene.scene !== null);
   const canPlace = shown === "scene" && scene.scene !== null;
   const { selected, select, movesWhole, explain, remove, problem } = objects;
-  const { scope, setScope, tool, reportOutside } = objects;
+  const { scope, setScope, tool, reportOutside, dragsKeys } = objects;
+  const { player, timing } = sound;
+  const timeNow = useCallback(() => player.position, [player]);
+  const beats = useMemo(() => timing?.beats.map(({ time }) => time) ?? [], [timing]);
+  // What the scene can follow. A part without notes, such as a recording, still has a loudness.
+  const track = useMemo(() => {
+    const { track } = knownOf("", files, texts.song === null ? undefined : score);
+    const played = new Set(player.sound?.notes.map(({ part }) => part));
+    return track && { ...track, notes: track.notes.filter((part) => !timing || played.has(part)) };
+  }, [files, texts.song, score, player, timing]);
+  const chosen = scene.scene?.nodes.find(({ id }) => id === selected);
+  const clips = files.find(({ src, type }) => type === "character" && src === chosen?.src)?.clips ?? [];
   const animated = problem && "animated" in problem ? problem.animated : null;
   const seconds = scene.scene?.duration ?? score?.duration;
   return (
@@ -323,7 +337,7 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
                 canPlace
                   ? {
                       ...{ doc, selected, select, readOnly, movesWhole, explain, remove },
-                      ...{ scope, setScope, tool, reportOutside },
+                      ...{ scope, setScope, tool, reportOutside, dragsKeys, timeNow },
                     }
                   : null
               }
@@ -349,6 +363,16 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
               {...{ beatsPerBar: sound.beatsPerBar, unit: sound.unit }}
             />
           ) : null}
+          {newTempo && !readOnly ? <TempoOffer {...{ doc, ...newTempo }} /> : null}
+          {shown === "scene" && scene.scene && chosen ? (
+            <Keyframes
+              key={chosen.id}
+              {...{ doc, player, beats, readOnly }}
+              scene={scene.scene}
+              id={chosen.id}
+              beatsPerBar={sound.beatsPerBar}
+            />
+          ) : null}
           {texts.song === null ? null : (
             <div className="mode-tabs" role="group" aria-label="What to work on">
               {(["scene", "song"] as const).map((which) => (
@@ -372,6 +396,16 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
                 selected === null ? null : (
                   <Movement {...{ doc, objects }} scene={scene.scene} id={selected} />
                 )
+              }
+              animations={
+                chosen && !readOnly ? (
+                  <Animations
+                    key={`animations of ${chosen.id}`}
+                    {...{ doc, objects, track, clips, timeNow }}
+                    scene={scene.scene}
+                    id={chosen.id}
+                  />
+                ) : null
               }
               onFile={addFile}
             />

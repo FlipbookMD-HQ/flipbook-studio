@@ -2,6 +2,7 @@ import type { Scene } from "@flipbook-md/motion/browser";
 import type { ProjectDocument } from "./document";
 import { groupNode } from "./nodes";
 import type { Objects } from "./objects";
+import { isKeyed } from "./placement";
 
 /**
  * An animation decides where an object is, so dragging it would do nothing. A group around it can be
@@ -12,7 +13,7 @@ export function Movement({
   doc,
   scene,
   id,
-  objects: { scope, movesWhole, setMovesWhole, select, explain },
+  objects: { scope, movesWhole, setMovesWhole, dragsKeys, setDragsKeys, select, explain },
 }: {
   doc: ProjectDocument;
   scene: Scene;
@@ -36,9 +37,27 @@ export function Movement({
     if (problem) return explain({ text: problem });
     select(group);
   };
+  const hasKeys = isKeyed(scene, id, "position");
   return (
     <>
-      An animation decides where {id} is.{" "}
+      {hasKeys && dragsKeys && scope === "both" ? (
+        <>Drag {id} to change its keyframe at the marker, or to add one there. </>
+      ) : (
+        <>An animation decides where {id} is. </>
+      )}
+      {hasKeys && !dragsKeys && scope === "both" ? (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              explain(null);
+              setDragsKeys(true);
+            }}
+          >
+            Change the keyframe at the marker
+          </button>{" "}
+        </>
+      ) : null}
       {isOnFrame ? (
         <button
           type="button"

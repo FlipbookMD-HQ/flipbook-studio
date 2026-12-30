@@ -101,6 +101,9 @@ export function setVisibleIn(text: string, id: string, format: Format, isVisible
     ? clearLayout(text, format, id, "visible")
     : setDeep(text, layoutPath(format, id, "visible"), isVisible);
 }
+/** US-68: an animated place is the same in both formats. */
+export const shareLayoutPosition = (text: string, id: string, format: Format): string =>
+  clearLayout(text, format, id, "position");
 /** The object is the same as in the other format again. */
 export const shareLayout = (text: string, id: string, format: Format): string =>
   removeFromSong(text, ["framing", format, "nodes", id]);
