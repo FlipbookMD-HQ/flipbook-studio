@@ -19,6 +19,7 @@ import { ExportVideos } from "../video/ExportVideos";
 import { type ExportWish, SendToDeck } from "../video/SendToDeck";
 import { Keyframes, TempoOffer } from "../video/Keyframes";
 import { TIMING } from "../video/animations";
+import { linksOf } from "../video/linked-parts";
 import { useObjects } from "../video/objects";
 import { knownOf } from "../../shared/video";
 import { useVideoSound } from "../video/playing";
@@ -287,6 +288,7 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
     const played = new Set(player.sound?.notes.map(({ part }) => part));
     return track && { ...track, notes: track.notes.filter((part) => !timing || played.has(part)) };
   }, [files, texts.song, score, player, timing]);
+  const links = useMemo(() => linksOf(doc, video.otherScenes), [doc, video.otherScenes]);
   const chosen = scene.scene?.nodes.find(({ id }) => id === selected);
   const clips = files.find(({ src, type }) => type === "character" && src === chosen?.src)?.clips ?? [];
   const animated = problem && "animated" in problem ? problem.animated : null;
@@ -364,10 +366,10 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
           <IssueList issues={video.issues} />
         </section>
       ) : null}
-      {video.otherScenes ? (
+      {video.otherScenes.length ? (
         <p className="muted" data-testid="other-scenes">
-          This is the first scene of the project. {video.otherScenes}{" "}
-          {video.otherScenes === 1 ? "other scene is" : "other scenes are"} not shown.
+          This is the first scene of the project. {video.otherScenes.length}{" "}
+          {video.otherScenes.length === 1 ? "other scene is" : "other scenes are"} not shown.
         </p>
       ) : null}
       <div className="video-bench" data-show={shown}>
@@ -474,6 +476,7 @@ function VideoEditor({ detail, restored }: { detail: VideoDetail; restored: Vide
                 : null
             }
             onExported={() => setExporting(null)}
+            links={links}
           />
         ) : (
           <Mistakes what="song" issues={songIssues} text={texts.song!} />

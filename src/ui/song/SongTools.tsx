@@ -7,6 +7,7 @@ import type { Settle } from "./editing";
 import { ExportDialog } from "./ExportDialog";
 import type { ExportSource } from "./exporting";
 import { NumberField } from "./fields";
+import type { PartLinks } from "./LinkedPart";
 import { Mixer } from "./Mixer";
 import { PartEditor } from "./PartEditor";
 import { noteName } from "./pitch";
@@ -31,6 +32,7 @@ export function SongTools({
   sound,
   exporting,
   onExported,
+  links = null,
 }: {
   id: string;
   doc: SongEdits;
@@ -46,6 +48,8 @@ export function SongTools({
   exporting: ExportSource | null;
   /** The export window was closed. */
   onExported: () => void;
+  /** US-86: the scenes that follow this song, if any. */
+  links?: PartLinks | null;
 }) {
   const { player, client, problem, solo, setSolo } = sound;
   useEffect(() => {
@@ -179,6 +183,7 @@ export function SongTools({
         }}
         player={player}
         readOnly={readOnly}
+        links={links}
       />
       <Mixer doc={doc} score={score} solo={solo} onSolo={setSolo} player={player} readOnly={readOnly} />
       <PartEditor

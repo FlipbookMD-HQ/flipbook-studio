@@ -16,6 +16,7 @@ import type { Score } from "@flipbook-md/score/browser";
 import {
   type AddVideoFileResponse,
   type CreateVideoRequest,
+  type OtherScene,
   type SaveVideoResponse,
   SONG_MAX_BYTES,
   type SongIssue,
@@ -26,6 +27,7 @@ import {
   type VideoTexts,
 } from "../shared/api.js";
 import { kindOfFile, knownOf, tooLargeFile, trackFile, VIDEO_FILES } from "../shared/video.js";
+import { partUses } from "../shared/scene-parts.js";
 import type { DraftKey } from "./drafts.js";
 import { StudioError } from "./errors.js";
 import { encodeDeckId, resolveInside } from "./paths.js";
@@ -46,7 +48,7 @@ interface OpenVideo {
   /** The project folder, without links. */
   root: string;
   title: string;
-  otherScenes: number;
+  otherScenes: TextFile[];
   issues: SongIssue[];
   scene: TextFile;
   song: TextFile | null;
@@ -83,7 +85,7 @@ async function openVideo({
     throw error;
   }
   const { root, project, issues, scenes } = found;
-  const [scene] = scenes;
+  const [scene, ...more] = scenes;
   if (!scene) {
     const message = "The project has no scene.";
     const none = {
@@ -97,7 +99,7 @@ async function openVideo({
   const inProject = (file: string) => path.relative(root, file).split(path.sep).join("/");
   return {
     ...{ id: encodeDeckId(relative), relative, root, title, issues },
-    otherScenes: scenes.length - 1,
+    otherScenes: more.map((absolute) => ({ absolute, file: inProject(absolute) })),
     scene: { absolute: scene, file: inProject(scene) },
     // Motion has already checked that the song is a file inside the project.
     song: project?.score ? { absolute: await resolveInside(root, project.score), file: project.score } : null,
@@ -159,11 +161,21 @@ async function filesFor(root: string, text: string, hasSong: boolean): Promise<V
   );
 }
 
+/** US-86: the parts that a scene follows. A scene that cannot be read never keeps the first one closed. */
+async function otherScene(from: TextFile): Promise<OtherScene> {
+  const uses = await readText(from, "scene").then(
+    ({ text }) => partUses(text),
+    () => null,
+  );
+  return { file: from.file, parts: uses && [...new Set(uses.map(({ part }) => part))] };
+}
+
 /** Reads both files. A song with a mistake does not keep the scene from being checked. */
 async function readVideo(video: OpenVideo, draft?: string) {
-  const [scene, song] = await Promise.all([
+  const [scene, song, otherScenes] = await Promise.all([
     readText(video.scene, "scene"),
     video.song && readText(video.song, "song"),
+    Promise.all(video.otherScenes.map(otherScene)),
   ]);
   const parsed = song ? (await scoreEngine()).parse(song.text, song.file) : undefined;
   const files = await filesFor(video.root, scene.text, song !== null);
@@ -176,7 +188,7 @@ async function readVideo(video: OpenVideo, draft?: string) {
   const detail: Omit<VideoDetail, "draft"> = {
     video: {
       ...{ id: video.id, path: video.relative, title: video.title },
-      ...{ otherScenes: video.otherScenes, issues: video.issues },
+      ...{ otherScenes, issues: video.issues },
     },
     scene: { ...scene, issues: checked.issues } satisfies VideoText,
     song: song && { ...song, issues: parsed!.issues },

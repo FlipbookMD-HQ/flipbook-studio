@@ -89,7 +89,11 @@ export function TextField({
           onChange={(event) => type(event.target.value)}
           onBlur={finish}
           onKeyDown={(event) => {
-            if (event.key === "Enter") finish();
+            if (event.key === "Enter") {
+              // US-86: finishing can open a question. The same key must not answer it.
+              event.preventDefault();
+              finish();
+            }
             // Save what is being typed too.
             if (event.key.toLowerCase() === "s" && (event.metaKey || event.ctrlKey))
               event.currentTarget.blur();
