@@ -271,6 +271,95 @@ describe("the sound maker", () => {
   });
 });
 
+// US-84
+describe("effects", () => {
+  /** 40 seconds: ten sections. */
+  const song = (effects: string, duration = 40) =>
+    SONG.replace("duration: 1\n", `duration: ${duration}\n`).replace(
+      "id: b,",
+      `id: b, effects: [${effects}],`,
+    );
+  const ECHO = "{ kind: echo, time: 0.75, feedback: 0.6 }";
+  const ROOM = "{ kind: reverb, size: 0.3 }";
+  const whole = (text: string) => real.renderSection(real.parse(text).score!, "b", 0, 300 * 48_000).samples;
+  const samplesOf = ({ section }: Answer<"section">, sound: SongSound) =>
+    section.pieces.find((own) => own.piece === sound.parts[1]!.piece)!.samples;
+  /** The largest difference from the whole part, in decibels below its loudest moment. */
+  function difference(all: Float32Array, index: number, samples: Float32Array) {
+    const most = all.reduce((max, value) => Math.max(max, Math.abs(value)), 0);
+    const at = index * 192_000;
+    const off = samples.reduce((max, value, i) => Math.max(max, Math.abs(value - all[at + i]!)), 1e-12);
+    return 20 * Math.log10(off / most);
+  }
+  const sectionsMade = (calls: unknown[][]) => calls.map(([, id, from]) => `${id} ${Number(from) / 192_000}`);
+
+  it("sound like the whole part, one after the other and after a jump", async () => {
+    const { load, want } = setup();
+    const text = song(`${ECHO}, ${ROOM}`);
+    const { sound } = (await load(text)).plan;
+    const all = whole(text);
+    for (const answer of await want(sound, 7, 0, 1, 2, 5))
+      expect(difference(all, answer.section.index, samplesOf(answer, sound))).toBeLessThan(-90);
+  });
+
+  it("measure like an export", async () => {
+    const { load } = setup();
+    const text = song(`${ECHO}, ${ROOM}`, 10);
+    const { measured } = await load(text);
+    const { timing } = await renderScore(real.parse(text).score!);
+    for (const [i, value] of timing.energy.parts.b!.entries())
+      expect(Math.abs(measured.energy.parts.b![i]! - value)).toBeLessThan(0.0011);
+  });
+
+  it("do not make the part's own sound again when they change, move or are bypassed", async () => {
+    const { load, want, renderSection, all } = setup();
+    const near = async (text: string) => {
+      const { sound } = (await load(text)).plan;
+      renderSection.mockClear();
+      const sections = await want(sound, 3);
+      return { sound, answer: sections.at(-1)!, calls: sectionsMade(renderSection.mock.calls) };
+    };
+    await near(song(""));
+    const first = await near(song(`${ECHO}, ${ROOM}`));
+    renderSection.mockClear();
+    for (const effects of [
+      `${ECHO.replace("0.6", "0.5")}, ${ROOM}`,
+      `${ROOM}, ${ECHO}`,
+      `${ECHO.replace("}", ", bypass: true }")}, ${ROOM}`,
+    ]) {
+      const { made } = await load(song(effects));
+      // The others may be needed again, to measure the new mix.
+      expect(made).not.toContain("b");
+      const { answer, sound } = await near(song(effects));
+      expect(sound.parts[1]!.piece).not.toBe(first.sound.parts[1]!.piece);
+      expect(sound.parts[0]!.piece).toBe(first.sound.parts[0]!.piece);
+      expect(difference(whole(song(effects)), 3, samplesOf(answer, sound))).toBeLessThan(-90);
+    }
+    // All bypassed is the same sound as none, so it is known already.
+    const off = await load(song(ECHO.replace("}", ", bypass: true }")));
+    expect(off.plan.sound.parts[1]!.piece).toBe((await load(song(""))).plan.sound.parts[1]!.piece);
+    expect(all("problem")).toEqual([]);
+  });
+
+  it("let a newer wish go before a long echo that is being prepared", async () => {
+    const { make, want, all, renderSection } = setup();
+    const text = song("{ kind: echo, time: 4, feedback: 0.9 }", 300);
+    const loading = make({ type: "load", version: 1, text });
+    while (!all("plan").length) await new Promise((resolve) => setTimeout(resolve, 1));
+    const { sound } = all("plan")[0]!;
+    const late = make({ type: "want", sections: [{ index: 70, pieces: [sound.parts[1]!.piece] }] });
+    while (renderSection.mock.calls.length < 5) await new Promise((resolve) => setTimeout(resolve, 0));
+    const calls = renderSection.mock.calls.length;
+    const answers = want(sound, 0);
+    while (!all("section").length) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(all("section")[0]!.section.index).toBe(0);
+    // The three parts there, and what was under way.
+    expect(renderSection.mock.calls.length - calls).toBeLessThanOrEqual(6);
+    await make({ type: "load", version: 2, text: SONG });
+    await Promise.all([loading, late, answers]);
+  });
+});
+
 describe("the sound client", () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());

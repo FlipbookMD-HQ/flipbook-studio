@@ -21,7 +21,21 @@ export type SongValue = string | number | boolean | SongValue[] | { [key: string
 /** Where a new field goes: after the closest earlier one in its list that the file already has. */
 const ORDERS: readonly (readonly string[])[] = [
   ["version", "seed", "duration", "beatsPerBar", "scale", "tempo", "sounds", "parts"],
-  ["id", "sound", "gain", "pan", "mute", "seed", "seedName", "from", "to", "blocks", "rhythm", "melody"],
+  [
+    "id",
+    "sound",
+    "gain",
+    "pan",
+    "mute",
+    "seed",
+    "seedName",
+    "from",
+    "to",
+    "blocks",
+    "rhythm",
+    "melody",
+    "effects",
+  ],
   ["kind", "partials", "ratio", "index", "modes", "decay", "filter", "cutoff", "q", "pitch", "envelope"],
   ["attack", "decay", "sustain", "release"],
   // US-87: scenes.
@@ -35,6 +49,8 @@ const ORDERS: readonly (readonly string[])[] = [
   // US-68: an animation of a scene, and one of its keyframes.
   ["target", "on", "every", "offset", "part", "clip", "from", "to", "length", "ease", "keys"],
   ["time", "value", "ease"],
+  // US-84: an effect of a part.
+  ["kind", "type", "cutoff", "q", "time", "size", "feedback", "mix", "bypass"],
 ];
 
 /** Text that YAML would read as something else than text. */

@@ -11,6 +11,9 @@ import { atMost, measureMix, type Place, placesOf, sidesOf, STEP } from "./mix";
 // US-80: turns a song into one sound per part, and makes only the parts that changed.
 // US-82: it does so in sections of 4 seconds, first the ones that the page asks for. When there is
 // time, it goes through the rest once to measure how loud and strong the song is.
+// US-84: a part with effects also keeps its own sound without them, so that a changed effect does not
+// make it again. The effects go on from one section to the next; only after a jump or a change they
+// start some sections earlier.
 // It runs in sound.worker.ts, because the engine's calls take a while and block.
 
 /** What the page sends. `version` rises with every change to the song. */
@@ -127,13 +130,16 @@ function otherMessages(): Promise<void> {
 }
 
 /** A part's own piece of the song. Volume and position are the player's work. */
-function alone(score: Score, index: number): Score {
-  const part = score.parts[index]!;
-  return {
+function alone(score: Score, index: number): { own: Score; whole: Score } {
+  const { effects = [], ...part } = score.parts[index]!;
+  const own = {
     ...score,
     sounds: { [part.sound]: score.sounds[part.sound]! },
     parts: [{ ...part, gain: 1, pan: 0, mute: false }],
   };
+  // One that is bypassed does not change the sound, so it does not make another piece.
+  const active = effects.filter((effect) => !effect.bypass);
+  return { own, whole: active.length ? { ...own, parts: [{ ...own.parts[0]!, effects: active }] } : own };
 }
 
 /** One note of a sound, or what is wrong with that sound. Other sounds do not matter. */
@@ -168,6 +174,10 @@ interface Piece {
   key: string;
   part: string;
   score: Score;
+  /** US-84: the part without its effects, or null when it has none. */
+  own: { key: string; score: Score } | null;
+  /** What the effects still hold at the start of a section. */
+  memories: Map<number, Uint8Array>;
   /** The loudest moment of every step, and its strength. */
   peaks: Float32Array;
   power: Float64Array;
@@ -207,11 +217,15 @@ interface Song {
 const REMEMBER = { pieces: 200, mixes: 12 };
 /** Sections of each part that are kept, so that a change needs only what changed. */
 const KEEP = 8;
+/** At least this many sections without effects are kept: a whole song of one part. Long echoes need them. */
+const KEEP_OWN = 80;
+/** Places where the effects of one part can go on: where the song plays, and where it is measured. */
+const KEEP_MEMORIES = 3;
 /** Milliseconds between two messages that only improve the energy. */
 const REPORT_MS = 500;
 
 /** Gets a value and makes it the newest one, or creates it. The oldest ones go when there are too many. */
-function remember<T>(all: Map<string, T>, key: string, most: number, create: () => T): T {
+function remember<K, T>(all: Map<K, T>, key: K, most: number, create: () => T): T {
   const value = all.get(key) ?? create();
   all.delete(key);
   all.set(key, value);
@@ -291,6 +305,8 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
   const mixes = new Map<string, Mix>();
   /** Sections that the page asked for, by piece and index. The page has its own copies. */
   const made = new Map<string, Float32Array<ArrayBuffer>>();
+  /** US-84: sections of parts without their effects, by the key of that sound and index. */
+  const plain = new Map<string, Float32Array<ArrayBuffer>>();
   /** The section that is being measured. */
   let measuring = { index: -1, made: new Map<string, Float32Array<ArrayBuffer>>() };
   let song: Song | null = null;
@@ -316,15 +332,19 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
     const { notes, beatTimes, endBeat } = engine.plan(score);
     const steps = Math.ceil(Math.round(duration * RATE) / STEP);
     const own = score.parts.map((part, i) => {
-      const lone = alone(score, i);
-      const key = JSON.stringify(lone);
+      const { own, whole } = alone(score, i);
+      const key = JSON.stringify(whole);
       const piece = remember(pieces, key, REMEMBER.pieces, () => ({
-        ...{ name: `${here}-${++lastPiece}`, key, part: part.id, score: lone, known: new Set<number>() },
+        ...{ name: `${here}-${++lastPiece}`, key, part: part.id, score: whole, known: new Set<number>() },
+        own: whole === own ? null : { key: JSON.stringify(own), score: own },
+        memories: new Map<number, Uint8Array>(),
         ...{ peaks: new Float32Array(steps), power: new Float64Array(steps) },
       }));
       byName.set(piece.name, piece);
       return piece;
     });
+    // They can be large, and a drag of a slider makes many versions.
+    for (const piece of pieces.values()) if (!own.includes(piece)) piece.memories.clear();
     const current = new Set([...pieces.values()].map((piece) => piece.name));
     for (const name of byName.keys()) if (!current.has(name)) byName.delete(name);
 
@@ -361,11 +381,55 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
     };
   }
 
+  const render = (score: Score, part: string, index: number) =>
+    engine.renderSection(score, part, index * SECTION, (index + 1) * SECTION);
+
+  /** The first section to play through the effects, so that they sound right in this one. */
+  function startOf(piece: Piece, index: number): number {
+    const start = Math.floor(engine.effectsStart(piece.score, piece.part, index * SECTION) / SECTION);
+    // Going on from what they hold is exact, and less work.
+    return Math.max(start, ...[...piece.memories.keys()].filter((at) => at <= index));
+  }
+
+  /**
+   * US-84: makes one section that the effects need and that is missing. Returns false when all are
+   * there. A long echo needs many, and a newer change must not wait for all of them.
+   */
+  function prepare(piece: Piece, index: number): boolean {
+    const { own, part } = piece;
+    if (!own) return false;
+    for (let at = startOf(piece, index); at <= index; at++) {
+      const name = `${own.key} ${at}`;
+      const known = plain.get(name) ?? made.get(`${pieces.get(own.key)?.name} ${at}`);
+      if (!known) post({ type: "making", version: latest, part });
+      const most = Math.max(KEEP_OWN, (song?.pieces.length ?? 1) * KEEP);
+      remember(plain, name, most, () => known ?? render(own.score, part, at).samples);
+      if (!known) return true;
+    }
+    return false;
+  }
+
+  /** The sections that it needs must be there. */
+  function withEffects(piece: Piece, { key }: { key: string }, index: number) {
+    const start = startOf(piece, index);
+    let memory = piece.memories.get(start);
+    for (let at = start; ; at++) {
+      const samples = plain.get(`${key} ${at}`)!;
+      const section = engine.renderEffects(piece.score, piece.part, at * SECTION, samples, memory);
+      memory = section.memory;
+      if (at < index) continue;
+      remember(piece.memories, index + 1, KEEP_MEMORIES, () => section.memory);
+      return section;
+    }
+  }
+
   /** Makes a section of one piece and measures it. */
   function make(piece: Piece, index: number): Float32Array<ArrayBuffer> {
     post({ type: "making", version: latest, part: piece.part });
     const from = index * SECTION;
-    const { samples, power } = engine.renderSection(piece.score, piece.part, from, from + SECTION);
+    const { samples, power } = piece.own
+      ? withEffects(piece, piece.own, index)
+      : render(piece.score, piece.part, index);
     if (isDamaged(samples)) {
       const message = `The part "${piece.part}" makes a sound that cannot be played.`;
       const hint = "Undo the last change to this part or to its sound.";
@@ -423,10 +487,9 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
       const nameOf = (piece: Piece) => `${piece.name} ${next.index}`;
       for (const piece of needed) {
         if (made.has(nameOf(piece))) continue;
-        const samples =
-          measuring.index === next.index && measuring.made.get(piece.name)
-            ? measuring.made.get(piece.name)!
-            : make(piece, next.index);
+        const known = measuring.index === next.index ? measuring.made.get(piece.name) : undefined;
+        if (!known && prepare(piece, next.index)) return true;
+        const samples = known ?? make(piece, next.index);
         remember(made, nameOf(piece), Math.max(1, now.pieces.length) * KEEP, () => samples);
         return true;
       }
@@ -458,6 +521,7 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
     const kept = (piece: Piece) => made.get(`${piece.name} ${index}`) ?? measuring.made.get(piece.name);
     const missing = now.pieces.find((piece) => !kept(piece));
     if (missing) {
+      if (prepare(missing, index)) return true;
       measuring.made.set(missing.name, make(missing, index));
       return true;
     }
