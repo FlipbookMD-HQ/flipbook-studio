@@ -21,6 +21,12 @@ const [MAKING, CANCELLED] = [0, 2];
 /** How long a new export waits for the one before: one that was cancelled, or that may be ending. */
 const [TIDY_MS, ENDING_MS] = [15_000, 1000];
 
+/** A song without mistakes, and the folder that it names its recordings from. */
+export interface SongSource {
+  score: Score;
+  project: string;
+}
+
 const cancelled = () => new StudioError(409, "CANCELLED", "The export was cancelled.");
 
 /**
@@ -29,14 +35,14 @@ const cancelled = () => new StudioError(409, "CANCELLED", "The export was cancel
  */
 function run(
   worker: URL,
-  score: Score,
+  { score, project }: SongSource,
   dir: string,
   { signal, onProgress }: JobHooks,
 ): Promise<ExportAnswer> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(cancelled());
     const step = new Int32Array(new SharedArrayBuffer(4));
-    const workerData: ExportWork = { score, dir, step: step.buffer };
+    const workerData: ExportWork = { score, project, dir, step: step.buffer };
     const thread = new Worker(worker, { workerData, execArgv: [] });
     let answer: ExportAnswer | undefined;
     let failure: Error | undefined;
@@ -90,7 +96,7 @@ export class SongExports {
     const dir = await resolveOutputDir(root, shown);
     await this.waitFor(dir);
     this.mustBeFree(dir, file);
-    const { score } = song;
+    const { score, project } = song;
     return jobs.start(
       { deckId: id, preset: "song", format: "song", outputDir: shown },
       score.parts.length,
@@ -98,7 +104,7 @@ export class SongExports {
         try {
           return {
             outputDir: shown,
-            ...(await this.hold(dir, hooks, (hooks) => this.write(score, dir, shown, hooks))),
+            ...(await this.hold(dir, hooks, (hooks) => this.write({ score, project }, dir, shown, hooks))),
           };
         } catch (error) {
           if (!hooks.signal.aborted) throw error;
@@ -139,9 +145,9 @@ export class SongExports {
   }
 
   /** Makes and writes the files. The folder must be held. */
-  async write(score: Score, dir: string, shown: string, hooks: JobHooks): Promise<SongExport> {
+  async write(song: SongSource, dir: string, shown: string, hooks: JobHooks): Promise<SongExport> {
     try {
-      const answer = await run(this.worker, score, dir, hooks);
+      const answer = await run(this.worker, song, dir, hooks);
       if ("issues" in answer) throw this.#explain(answer.issues, dir, shown);
       const files = answer.files.map((name) => `${shown}/${path.basename(name)}`);
       return { files, warnings: answer.warnings };

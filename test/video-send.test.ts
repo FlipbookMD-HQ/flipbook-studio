@@ -255,6 +255,16 @@ describe("the finished videos", () => {
     });
     await at("track.score.yml", 12);
     expect((await list()).videos.map(({ isOld }) => isOld)).toEqual([true, true]);
+    // US-66: a recording that changed counts too.
+    const song = path.join(root, "clip/track.score.yml");
+    const voice = "  - { id: voice, audio: { src: assets/voice.wav, at: 0 } }\n";
+    await fs.writeFile(song, `${(await fs.readFile(song, "utf8")).trimEnd()}\n${voice}`);
+    await fs.writeFile(path.join(root, "clip/assets/voice.wav"), "a voice");
+    await at("track.score.yml", 10);
+    await at("assets/voice.wav", 10);
+    expect((await list()).videos.map(({ isOld }) => isOld)).toEqual([true, false]);
+    await at("assets/voice.wav", 12);
+    expect((await list()).videos.map(({ isOld }) => isOld)).toEqual([true, true]);
     await fs.rm(path.join(root, "clip/build"), { recursive: true });
     expect((await list()).videos).toEqual([]);
   });

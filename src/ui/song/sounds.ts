@@ -39,7 +39,7 @@ function own(text: string, score: Score, name: string): string {
 }
 
 export const partsWith = (score: Score, name: string): string[] =>
-  score.parts.filter((part) => part.sound === name).map((part) => part.id);
+  score.parts.filter((part) => !part.audio && part.sound === name).map((part) => part.id);
 
 /** Every sound in the file, and Score's own "basic" while a part uses it. */
 export function soundNames(text: string, score: Score): string[] {

@@ -7,8 +7,9 @@ import type { VideoFile } from "./api.js";
  * the exact notes are only known after an export.
  */
 export const trackOf = ({ duration, parts }: Pick<Score, "duration" | "parts">): Track => {
-  const ids = parts.map((part) => part.id);
-  return { duration, notes: ids, energy: ids };
+  // US-66: a recording has loudness, but no notes.
+  const notes = parts.filter((part) => !part.audio).map((part) => part.id);
+  return { duration, notes, energy: parts.map((part) => part.id) };
 };
 
 /**

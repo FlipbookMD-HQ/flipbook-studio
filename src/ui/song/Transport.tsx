@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type KeyboardEv
 import type { SongIssue } from "../../shared/api";
 import type { Part } from "@flipbook-md/score/browser";
 import { beatAt, Player, timeAt } from "./player";
+import { songFilesUrl } from "../api";
 import { followNames } from "./mix";
+import type { Recordings } from "./recording";
 import type { Wanted } from "./sound";
-import { SoundClient } from "./sound-client";
+import { SoundClient, type SoundListener } from "./sound-client";
 
 /** Things that use the Space key themselves. A slider does not. */
 const USES_SPACE =
@@ -26,6 +28,8 @@ export interface SongSoundControls {
   player: Player;
   client: SoundClient;
   problem: SongIssue | null;
+  /** US-66: what is known about the files that parts play. */
+  recordings: Recordings;
   solo: readonly string[];
   setSolo: (ids: readonly string[]) => void;
   /** Gives the player its sections from somewhere else than the song. Null goes back to the song. */
@@ -37,17 +41,22 @@ const NO_PARTS: readonly Part[] = [];
  * A player that follows the song's text, and what keeps its newest version from being heard. Without
  * a text, nothing is loaded.
  */
-export function useSongPlayer(text: string | null, newest: readonly Part[] | null): SongSoundControls {
+export function useSongPlayer(
+  id: string,
+  text: string | null,
+  newest: readonly Part[] | null,
+): SongSoundControls {
   const parts = newest ?? NO_PARTS;
   const [solo, setSolo] = useState<Solo>({ ids: [], parts });
   if (solo.parts !== parts) setSolo({ ids: followNames(solo.ids, solo.parts, parts), parts });
   const [problem, setProblem] = useState<SongIssue | null>(null);
+  const [recordings, setRecordings] = useState<Recordings>(new Map());
   const [{ player, client, setSource }] = useState(() => {
     let source: Source | null = null;
     const player: Player = new Player(undefined, (sections) =>
       source ? source(sections) : client.want(sections),
     );
-    const client: SoundClient = new SoundClient({
+    const listener: SoundListener = {
       plan: (sound, level) => player.load(sound, level),
       section: (section, version, level) => player.add(section, version, level),
       measured: (...found) => player.measure(...found),
@@ -56,7 +65,9 @@ export function useSongPlayer(text: string | null, newest: readonly Part[] | nul
         player.giveUp(version);
       },
       fine: () => setProblem(null),
-    });
+      recording: (info) => setRecordings((all) => new Map(all).set(info.src, info)),
+    };
+    const client = new SoundClient(listener, undefined, songFilesUrl(id));
     const setSource = (next: Source | null) => void (source = next);
     return { player, client, setSource };
   });
@@ -77,7 +88,7 @@ export function useSongPlayer(text: string | null, newest: readonly Part[] | nul
     else client.close();
   }, [client, text, solo.ids]);
   return {
-    ...{ player, client, setSource, solo: solo.ids },
+    ...{ player, client, setSource, recordings, solo: solo.ids },
     problem: text === null ? null : problem,
     setSolo: (ids) => setSolo({ ids, parts }),
   };

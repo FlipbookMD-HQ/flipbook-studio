@@ -211,7 +211,10 @@ export class VideoExports {
         await copyProject(video, project);
         if (video.score) {
           const progress = (at: { done: number; total: number }) => onProgress({ ...at, step: "song" });
-          const song = await this.songs.write(video.score, dir, shown, { signal, onProgress: progress });
+          const song = await this.songs.write({ score: video.score, project: video.root }, dir, shown, {
+            signal,
+            onProgress: progress,
+          });
           warnings.push(...song.warnings);
           if (video.timing) await copyTrack(dir, "beats.json", project, video.timing);
         }

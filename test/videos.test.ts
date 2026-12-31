@@ -185,7 +185,8 @@ describe("opening a video", () => {
 });
 
 describe("the page rules (US-89)", () => {
-  it("allow blob: for pictures and loaded data, and nothing else new", async () => {
+  // US-66: the page looks at the length of a sound file before it reads all of it.
+  it("allow blob: for pictures, loaded data and sound, and nothing else new", async () => {
     const uiDir = await tempDir();
     await write(uiDir, { "index.html": "<p>shell</p>" });
     const app = await makeApp(await tempDir(), [], { uiDir });
@@ -198,7 +199,7 @@ describe("the page rules (US-89)", () => {
       after: "frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     };
     expect(page.headers.get("content-security-policy")).toBe(
-      `${rest.before} ${images} blob: https: http:; ${rest.fonts} ${data} blob:; ${rest.after}`,
+      `${rest.before} ${images} blob: https: http:; ${rest.fonts} ${data} blob:; media-src blob:; ${rest.after}`,
     );
     expect(VERSION_PREVIEW_CSP).toBe(
       `${rest.before} ${images} https: http:; ${rest.fonts} ${data}; ${rest.after}; sandbox`,

@@ -35,8 +35,11 @@ const ORDERS: readonly (readonly string[])[] = [
     "rhythm",
     "melody",
     "notes",
+    "audio",
     "effects",
   ],
+  // US-66: a recording.
+  ["src", "at", "from", "to"],
   ["kind", "partials", "ratio", "index", "modes", "decay", "filter", "cutoff", "q", "pitch", "envelope"],
   ["attack", "decay", "sustain", "release"],
   // US-87: scenes.
@@ -153,7 +156,11 @@ function insertion(text: string, map: YAMLMap, key: string, written: string): Ed
   const field = `${inline(key)}:${/^\s/.test(written) ? "" : " "}${written}`;
   const pairs = map.items as Pair[];
   if (!pairs.length) return { ...span(rangeOf(map)), text: `{ ${field} }` };
-  const order = ORDERS.find((keys) => keys.includes(key) && pairs.some((pair) => keys.includes(keyOf(pair))));
+  // Lists share some names, so the one that has the most of these fields counts.
+  const shared = (keys: readonly string[]) => pairs.filter((pair) => keys.includes(keyOf(pair))).length;
+  const order = ORDERS.filter((keys) => keys.includes(key) && shared(keys)).reduce<
+    readonly string[] | undefined
+  >((best, keys) => (best && shared(best) >= shared(keys) ? best : keys), undefined);
   const before = order ? order.slice(0, order.indexOf(key)) : [];
   const after = order ? pairs.findLast((pair) => before.includes(keyOf(pair))) : pairs.at(-1);
   if (map.flow) {
