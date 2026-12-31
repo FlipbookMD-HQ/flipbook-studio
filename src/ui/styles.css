@@ -5551,6 +5551,48 @@ a.button.primary:active,
   background: var(--accent-strong);
   color: #fff;
 }
+/* US-84: the effects of a part. */
+.strip-effects {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.effects {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.strips .effects li {
+  display: block;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.strips .effects fieldset {
+  align-items: start;
+}
+.effects li[data-off] fieldset {
+  opacity: 0.6;
+}
+.effect-head,
+.effect-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.effect-head {
+  margin-bottom: 8px;
+}
+.effect-head strong {
+  margin-right: auto;
+}
+.effect-head button:not(#_)[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-strong);
+  color: #fff;
+}
 .mixer-warning,
 .meter[data-loud] p {
   color: var(--warn);

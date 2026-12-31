@@ -158,7 +158,7 @@ async function band(changes: Record<string, string>) {
   let text = await example("band");
   for (const [id, fields] of Object.entries(changes)) {
     const next = text.replace(new RegExp(`(\\bid: ${id}\\b)(,?)`), (_, name: string, comma: string) =>
-      comma ? `${name}, ${fields},` : `${name}\n    ${fields.replaceAll(", ", "\n    ")}`,
+      comma ? `${name}, ${fields},` : `${name}\n    ${fields.replaceAll(/, (?![^[]*\])/g, "\n    ")}`,
     );
     expect(next).not.toBe(text);
     text = next;
@@ -181,6 +181,47 @@ for (const [name, changes] of [
     expectSame(played, sides, { seconds: 4.9 });
   });
 }
+
+// US-84: the effects of a section go on from the one before it, so they are not exactly the same bits.
+const FILTER = "{ kind: filter, type: low, cutoff: 900, q: 2 }";
+const ECHO = "{ kind: echo, time: 0.75, feedback: 0.6, mix: 0.5 }";
+const REVERB = "{ kind: reverb, size: 0.5, mix: 0.4 }";
+const withEffects = (more: Record<string, string> = {}) =>
+  band({ bell: `effects: [${FILTER}, ${ECHO}, ${REVERB}]`, snare: `effects: [${REVERB}]`, ...more });
+
+test("plays effects as they are exported, from the start and after a jump", async ({ page }) => {
+  const text = await withEffects();
+  const { sides } = await exported(text);
+  for (const from of [0, 9.3]) {
+    const played = await record(page, { text, from, seconds: 5 });
+    expectSame(played, sides, { from, seconds: 4.9, below: -90 });
+  }
+  // They are really heard.
+  const without = await exported(await example("band"));
+  expect(() => expectSame(sides, without.sides, { at: 0, seconds: 5, below: -40 })).toThrow();
+});
+
+test("plays another order, a bypass and solo with effects as they are exported", async ({ page }) => {
+  const text = await withEffects();
+  const off = FILTER.replace("}", ", bypass: true }");
+  for (const effects of [`${REVERB}, ${ECHO}, ${FILTER}`, `${off}, ${ECHO}, ${REVERB}`]) {
+    const mix = await withEffects({ bell: `effects: [${effects}]` });
+    const { sides } = await exported(mix);
+    const played = await record(page, { text: mix, seconds: 4 });
+    expectSame(played, sides, { seconds: 3.9, below: -90 });
+  }
+  const mute = "mute: true";
+  const only = await withEffects({
+    ...{ kick: mute, hat: mute, bass: mute, strings: mute },
+    snare: `effects: [${REVERB}], ${mute}`,
+  });
+  const { sides, warnings } = await exported(only);
+  expect(warnings).not.toContain("LEVEL_REDUCED");
+  const { gain } = await turnedDown(text);
+  const wanted = sides.map((side) => side.map((value) => value * gain));
+  const played = await record(page, { text, mix: text, solo: ["bell"], measured: true, seconds: 5 });
+  expectSame(played, wanted, { seconds: 4.9, below: -90 });
+});
 
 test("solo plays only the chosen parts, as loud as they are in the song", async ({ page }) => {
   const text = await band({ kick: "gain: 4", bell: "mute: true" });
@@ -287,6 +328,18 @@ test.describe("while it plays", () => {
     // Heard within 50 ms.
     const at = 2.05;
     expectSame(played, after.sides, { at, from: at - LEAD, seconds: 2.9, below: -100 });
+  });
+
+  test("a changed effect takes over at the same place, without a click", async ({ page }) => {
+    const text = await withEffects();
+    const change = await withEffects({ bell: `effects: [${ECHO.replace("0.6", "0.3")}, ${REVERB}]` });
+    const played = await record(page, { text, seconds: 5, then: { at: 2, text: change } });
+    const [before, after] = [await exported(text), await exported(change)];
+    expectSame(played, before.sides, { seconds: 1.99, below: -90 });
+    const at = 2.05;
+    expectSame(played, after.sides, { at, from: at - LEAD, seconds: 2.9, below: -90 });
+    const steady = smoothness(played[0], 0.5, 1.9).step;
+    expect(smoothness(played[0], 1.95, 2.1).step).toBeLessThan(steady * 1.5);
   });
 
   test("a new volume, position or mute is heard at once, without a click", async ({ page }) => {
