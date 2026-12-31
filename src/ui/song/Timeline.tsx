@@ -170,12 +170,15 @@ export function Timeline({
     }
   }
 
-  function act(edit: () => string | null, next: string) {
+  /** The name field and the question of US-86 show a problem themselves. */
+  function perform(edit: () => string | null, next: string) {
     const problem = edit();
-    setRefused(problem);
-    if (!problem) onSelect(next);
-    return problem;
+    if (problem) return problem;
+    setRefused(null);
+    onSelect(next);
+    return null;
   }
+  const act = (edit: () => string | null, next: string) => setRefused(perform(edit, next));
   const create = () => {
     const id = freeId(score, "part");
     act(() => doc.edit((text, score) => addPart(text, score, id)), id);
@@ -185,15 +188,15 @@ export function Timeline({
     act(() => doc.edit((text) => copyPart(text, index, id)), id);
   };
   const next = score.parts[index + 1] ?? score.parts[index - 1];
-  const dropFromSong = () => act(() => doc.edit((text) => removePart(text, index)), next!.id);
+  const dropFromSong = () => doc.edit((text) => removePart(text, index));
   const drop = () => {
     if (!next) return;
     const uses = links?.usesOf(part.id);
     if (uses) setLinked({ id: part.id, to: null, uses });
-    else dropFromSong();
+    else act(dropFromSong, next.id);
   };
   const renameInSong = (to: string) =>
-    act(() => doc.edit((text, score) => renamePart(text, score, index, to)), to);
+    perform(() => doc.edit((text, score) => renamePart(text, score, index, to)), to);
   function rename(to: string) {
     const uses = to === part.id ? null : links?.usesOf(part.id);
     if (!uses) return renameInSong(to);
@@ -345,10 +348,14 @@ export function Timeline({
           onBoth={() => {
             const { id, to } = linked;
             return answered(
-              to === null ? act(() => links.remove(id), next!.id) : act(() => links.rename(id, to), to),
+              to === null
+                ? perform(() => links.remove(id), next!.id)
+                : perform(() => links.rename(id, to), to),
             );
           }}
-          onSong={() => answered(linked.to === null ? dropFromSong() : renameInSong(linked.to))}
+          onSong={() =>
+            answered(linked.to === null ? perform(dropFromSong, next!.id) : renameInSong(linked.to))
+          }
           onKeep={() => setLinked(null)}
         />
       ) : null}
