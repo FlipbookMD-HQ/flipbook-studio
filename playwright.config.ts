@@ -29,6 +29,8 @@ const other = (name: string, device: keyof typeof devices) => ({
   testMatch: [...TIMED, ...SCENES],
   // The title of a test starts with its file.
   grep: new RegExp(`${TIMED.map((file) => file.replaceAll(".", "\\.")).join("|")}|@browsers`),
+  // These say nothing about the browser.
+  grepInvert: /@chromium/,
 });
 
 export default defineConfig({

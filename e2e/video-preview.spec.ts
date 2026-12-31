@@ -347,25 +347,29 @@ test("on a busy computer, Song and other pages still open while it plays", async
   await expect(page.getByRole("heading", { name: "Themes", level: 1 })).toBeVisible({ timeout: 3000 });
 });
 
-test("keeps the page while a file is missing, and shows the file when it is back", async ({ page }) => {
-  await writeFile(file(SCENE), plain());
-  await rm(file(ROBOT));
-  await openReady(page);
-  await expect(page.getByTestId("scene-files")).toContainText("robot.glb");
-  const kept = page.waitForResponse((response) => response.url().endsWith("/draft") && response.ok());
-  await page.getByLabel("Background").fill("#0000ff");
-  await kept;
-  // Studio looks at the files again every two seconds, and finds this page's own recovery copy too.
-  await page.waitForResponse((response) => /\/api\/videos\/[^/]+$/.test(response.url()));
-  await page.waitForResponse((response) => /\/api\/videos\/[^/]+$/.test(response.url()));
-  await expect(page.getByTestId("video-unsaved")).toHaveCount(0);
-  await paintRobot();
-  await expect(page.getByTestId("scene-files")).toHaveCount(0, { timeout: 10_000 });
-  await expect.poll(() => share(canvas(page), "red"), { timeout: 10_000 }).toBeGreaterThan(0.01);
-  await expect(page.getByLabel("Background")).toHaveValue("#0000ff");
-});
+test(
+  "keeps the page while a file is missing, and shows the file when it is back",
+  { tag: "@chromium" },
+  async ({ page }) => {
+    await writeFile(file(SCENE), plain());
+    await rm(file(ROBOT));
+    await openReady(page);
+    await expect(page.getByTestId("scene-files")).toContainText("robot.glb");
+    const kept = page.waitForResponse((response) => response.url().endsWith("/draft") && response.ok());
+    await page.getByLabel("Background").fill("#0000ff");
+    await kept;
+    // Studio looks at the files again every two seconds, and finds this page's own recovery copy too.
+    await page.waitForResponse((response) => /\/api\/videos\/[^/]+$/.test(response.url()));
+    await page.waitForResponse((response) => /\/api\/videos\/[^/]+$/.test(response.url()));
+    await expect(page.getByTestId("video-unsaved")).toHaveCount(0);
+    await paintRobot();
+    await expect(page.getByTestId("scene-files")).toHaveCount(0, { timeout: 10_000 });
+    await expect.poll(() => share(canvas(page), "red"), { timeout: 10_000 }).toBeGreaterThan(0.01);
+    await expect(page.getByLabel("Background")).toHaveValue("#0000ff");
+  },
+);
 
-test("loads Motion's player only when a video is opened", async ({ page }) => {
+test("loads Motion's player only when a video is opened", { tag: "@chromium" }, async ({ page }) => {
   const scripts: string[] = [];
   page.on("request", (request) => {
     if (request.url().endsWith(".js")) scripts.push(request.url());

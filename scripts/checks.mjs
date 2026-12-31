@@ -187,7 +187,8 @@ if (isFull) {
     group("exports", ["exports"], true),
   ];
   if (has("--plan")) show(stages);
-  await go(stages, true);
+  // Asked for once more after everything passed: then nothing is skipped.
+  await go(stages, !full.has(tree));
   unchanged();
   full.add(tree);
   rmSync(path.dirname(failures("x")), { recursive: true, force: true });
