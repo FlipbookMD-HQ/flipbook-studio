@@ -29,6 +29,9 @@ const HANDLE = 8;
 const MOST_ZOOM = 96;
 const ZOOM_STEP = 1.5;
 
+const WRITTEN =
+  "The notes of this part are written by hand, so it has no blocks. Move the notes, or go back to the rules first.";
+
 const beats = (count: number) => {
   const short = Math.round(count * 100) / 100;
   return `${short} ${short === 1 ? "beat" : "beats"}`;
@@ -116,6 +119,7 @@ export function Timeline({
 
   const describe = (id: string, all: arrange.Block[], i: number) => {
     const { from, to } = all[i]!;
+    if (score.parts.some((part) => part.id === id && part.notes)) return `${id}: notes written by hand`;
     const which = all.length > 1 ? `${id}, block ${i + 1} of ${all.length}` : id;
     return `${which}: ${beats((to ?? Math.max(last, from)) - from)} from ${placeOf(from, beatsPerBar).toLowerCase()}`;
   };
@@ -129,6 +133,10 @@ export function Timeline({
   function change(p: number, next: arrange.Block[], block: number, drag: string | null = null) {
     // Read again: during a drag, the song may be newer than this page.
     const now = doc.score.parts[p]!;
+    if (now.notes) {
+      setRefused(WRITTEN);
+      return WRITTEN;
+    }
     const problem = doc.edit((text) => arrange.setBlocks(text, p, next, last), drag);
     setRefused(problem);
     if (problem) return problem;
@@ -137,6 +145,7 @@ export function Timeline({
     return null;
   }
   function add(p: number, length: number, after: number) {
+    if (score.parts[p]!.notes) return setRefused(WRITTEN);
     const found = arrange.addBlock(arrange.blocksOf(score.parts[p]!), length, after, last);
     if (!found) return setRefused("There is no room for another block. Make one shorter first.");
     change(p, found.blocks, found.index);
@@ -246,52 +255,54 @@ export function Timeline({
       ) : null}
       {point === null ? null : <TempoFields {...{ score, readOnly }} index={point} edits={tempo} />}
       <fieldset className="song-settings" disabled={readOnly}>
-        <legend>
-          {part.id}, block {at + 1} of {blocks.length}
-        </legend>
-        <NumberField
-          key={`first ${part.id} ${at}`}
-          label="First beat"
-          hint={placeOf(block.from, beatsPerBar)}
-          value={block.from + 1}
-          limit={{
-            min: before + 1,
-            max: Math.max(end, block.from + 1),
-            why: `Use a beat from ${before + 1} to ${end}.`,
-          }}
-          onChange={(beat) => change(index, arrange.resizeBlock(blocks, at, "from", beat - 1, last), at)}
-        />
-        <NumberField
-          key={`last ${part.id} ${at}`}
-          label="Last beat"
-          hint={
-            block.to === null
-              ? "Plays until the song ends."
-              : `Ends before ${placeOf(end, beatsPerBar).toLowerCase()}`
-          }
-          value={end}
-          limit={{
-            min: Math.min(end, block.from + 1),
-            max: after,
-            why: `Use a beat from ${block.from + 1} to ${after}.`,
-          }}
-          onChange={(beat) => change(index, arrange.resizeBlock(blocks, at, "to", beat, last), at)}
-        />
-        <div className="field">
-          <span>Blocks</span>
-          <div className="timeline-actions">
-            <button type="button" onClick={() => add(index, beatsPerBar, block.to ?? last)}>
-              Add a block
-            </button>
-            <button type="button" onClick={() => add(index, end - block.from, block.to ?? last)}>
-              Copy block
-            </button>
-            <button type="button" onClick={() => remove(index, at)}>
-              Remove block
-            </button>
-          </div>
-          <small className="hint">The part starts its phrase again in every block.</small>
-        </div>
+        <legend>{part.notes ? part.id : `${part.id}, block ${at + 1} of ${blocks.length}`}</legend>
+        {part.notes ? null : (
+          <>
+            <NumberField
+              key={`first ${part.id} ${at}`}
+              label="First beat"
+              hint={placeOf(block.from, beatsPerBar)}
+              value={block.from + 1}
+              limit={{
+                min: before + 1,
+                max: Math.max(end, block.from + 1),
+                why: `Use a beat from ${before + 1} to ${end}.`,
+              }}
+              onChange={(beat) => change(index, arrange.resizeBlock(blocks, at, "from", beat - 1, last), at)}
+            />
+            <NumberField
+              key={`last ${part.id} ${at}`}
+              label="Last beat"
+              hint={
+                block.to === null
+                  ? "Plays until the song ends."
+                  : `Ends before ${placeOf(end, beatsPerBar).toLowerCase()}`
+              }
+              value={end}
+              limit={{
+                min: Math.min(end, block.from + 1),
+                max: after,
+                why: `Use a beat from ${block.from + 1} to ${after}.`,
+              }}
+              onChange={(beat) => change(index, arrange.resizeBlock(blocks, at, "to", beat, last), at)}
+            />
+            <div className="field">
+              <span>Blocks</span>
+              <div className="timeline-actions">
+                <button type="button" onClick={() => add(index, beatsPerBar, block.to ?? last)}>
+                  Add a block
+                </button>
+                <button type="button" onClick={() => add(index, end - block.from, block.to ?? last)}>
+                  Copy block
+                </button>
+                <button type="button" onClick={() => remove(index, at)}>
+                  Remove block
+                </button>
+              </div>
+              <small className="hint">The part starts its phrase again in every block.</small>
+            </div>
+          </>
+        )}
         <TextField
           key={`name of ${part.id}`}
           label="Part name"
@@ -500,7 +511,7 @@ function Tracks({
   function grab(event: PointerEvent<HTMLButtonElement>, part: number, block: number) {
     if (event.button !== 0) return;
     choose(part, block);
-    if (readOnly) return;
+    if (readOnly || parts[part]!.notes) return;
     const box = event.currentTarget.getBoundingClientRect();
     const handle = Math.min(HANDLE, box.width / 4);
     const edge =
@@ -633,6 +644,7 @@ function Tracks({
                         className="block"
                         data-testid="block"
                         data-muted={part.mute || undefined}
+                        data-written={part.notes ? "" : undefined}
                         aria-label={describe(part.id, blocks, i)}
                         aria-pressed={p === index && i === chosen}
                         style={{ left: block.from * size, width: (to - block.from) * size }}

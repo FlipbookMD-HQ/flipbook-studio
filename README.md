@@ -118,6 +118,7 @@ Studio first shows what it found: the title, the sections, the images it will ke
 
 Songs live in the same folder as your decks. A song is a folder with a `project.yml` and a `track.score.yml`, or a single `<name>.score.yml` file. [Your first song](docs/first-song.md) goes from an empty folder to a finished file.
 
+- **Notes can be written by hand.** Under the pattern of a part, **Edit the notes by hand** turns what the rules play into single notes. Draw, move and stretch them on a grid, choose several with Shift, and set how hard they are played. Notes outside the scale are allowed and marked. Everything also works with the keyboard, and **Go back to the rules** brings the rules back.
 - **The tempo can change** along the song. On the timeline, **Add a tempo change** puts a point on the tempo line. Drag it up or down for the speed and sideways for the place, or use the arrow keys. A change happens at once or little by little, and every part follows it.
 - **Effects** shape a whole part: open **Effects** on the part in the mixer and add up to four filters, echoes and reverbs. The sound goes through them from top to bottom. Move, bypass or change them while the song plays.
 - **Export** writes `track.wav`, `track.mid` and `beats.json` to the song's `build/` folder, or to `build/<name>/` for a single file. They are the same files that `flipbook score export` makes with the same version of Flipbook Score.
