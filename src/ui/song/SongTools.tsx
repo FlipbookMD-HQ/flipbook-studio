@@ -194,6 +194,7 @@ export function SongTools({
         index={index}
         tried={tried.get(score.parts[index]!.id) ?? []}
         player={player}
+        client={client}
         readOnly={readOnly}
       />
       <SoundEditor

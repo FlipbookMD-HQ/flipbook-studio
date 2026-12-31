@@ -1,7 +1,7 @@
 import {
   type Engine,
   type Issue,
-  type Note,
+  type PlannedNote,
   type Score,
   ScoreError,
   type Sound,
@@ -37,6 +37,8 @@ export interface NoteRequest {
   pitch: number;
   /** Seconds until the key is released. */
   hold: number;
+  /** How hard it is played, from 0 to 1. */
+  velocity?: number;
   /** The song around it: the tempo, for example, decides what `beat` is. */
   score: Score;
 }
@@ -74,7 +76,7 @@ export interface SongSound {
   /** The beat where the song ends. */
   endBeat: number;
   /** The notes of every part, also of muted ones, sorted by time. */
-  notes: Note[];
+  notes: PlannedNote[];
   parts: SongPart[];
   /** US-67: the parts that were heard alone. */
   solo: readonly string[];
@@ -143,12 +145,15 @@ function alone(score: Score, index: number): { own: Score; whole: Score } {
 }
 
 /** One note of a sound, or what is wrong with that sound. Other sounds do not matter. */
-function tryNote(engine: Engine, { name, sound, pitch, hold, score }: NoteRequest): NoteAnswer {
+function tryNote(
+  engine: Engine,
+  { name, sound, pitch, hold, velocity = 0.8, score }: NoteRequest,
+): NoteAnswer {
   try {
     const part = { ...score.parts[0]!, sound: name };
     const samples = engine.renderNote({ ...score, sounds: { [name]: sound }, parts: [part] }, name, {
       pitch,
-      velocity: 0.8,
+      velocity,
       duration: hold,
     });
     if (!isDamaged(samples)) return { samples, issues: [] };

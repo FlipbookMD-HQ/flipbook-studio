@@ -72,6 +72,11 @@ export class SoundClient {
     this.#send({ text, solo });
   }
 
+  /** US-64: whether a plan belongs to this text, and not to an earlier one. */
+  isNewest(sound: SongSound | null, text: string): boolean {
+    return sound?.version === this.#version && this.#text?.text === text;
+  }
+
   /** Asks for sections, the most urgent first. It replaces what was asked before. */
   want(sections: Wanted[]) {
     if (!this.#worker) return;

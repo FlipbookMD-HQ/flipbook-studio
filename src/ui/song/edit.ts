@@ -34,6 +34,7 @@ const ORDERS: readonly (readonly string[])[] = [
     "blocks",
     "rhythm",
     "melody",
+    "notes",
     "effects",
   ],
   ["kind", "partials", "ratio", "index", "modes", "decay", "filter", "cutoff", "q", "pitch", "envelope"],
@@ -148,8 +149,8 @@ const endOf = (pair: Pair): number => {
 };
 
 /** Adds a field to a group, in the group's own style. */
-function insertion(text: string, map: YAMLMap, key: string, value: SongValue): Edit {
-  const field = `${inline(key)}: ${inline(value)}`;
+function insertion(text: string, map: YAMLMap, key: string, written: string): Edit {
+  const field = `${inline(key)}:${/^\s/.test(written) ? "" : " "}${written}`;
   const pairs = map.items as Pair[];
   if (!pairs.length) return { ...span(rangeOf(map)), text: `{ ${field} }` };
   const order = ORDERS.find((keys) => keys.includes(key) && pairs.some((pair) => keys.includes(keyOf(pair))));
@@ -174,7 +175,7 @@ function insertion(text: string, map: YAMLMap, key: string, value: SongValue): E
 const span = ([from, to]: [number, number]) => ({ from, to });
 
 /** Sets one value in a song's text. All other text, comments included, stays as it is. */
-export function setInSong(text: string, path: SongPath, value: SongValue): string {
+export function setInSong(text: string, path: SongPath, value: SongValue, written = inline(value)): string {
   const own = unshare(text, path);
   const doc = read(own);
   const parent = doc.getIn(path.slice(0, -1), true) ?? (path.length === 1 ? doc.contents : undefined);
@@ -187,9 +188,9 @@ export function setInSong(text: string, path: SongPath, value: SongValue): strin
     const gap = from === to && !/\s/.test(own[from - 1] ?? "") ? " " : "";
     // A block ends after its last line, so keep the line break that belongs to the next field.
     const kept = own.slice(from, to).match(/\s*$/)![0];
-    edit = { from, to: to - (from === to ? 0 : kept.length), text: gap + inline(value) };
+    edit = { from, to: to - (from === to ? 0 : kept.length), text: gap + written };
   } else if (isMap(parent) && typeof key === "string") {
-    edit = insertion(own, parent, key, value);
+    edit = insertion(own, parent, key, written);
   } else {
     throw new Error(`There is no place for ${path.join(".")} in this file.`);
   }
@@ -398,6 +399,88 @@ export function removeItemFromSong(text: string, path: SongPath): string {
     next = apply(next, { from: at, to: at, text: " []" });
   }
   return proven(text, next, path, (holder) => (holder as unknown as SongValue[]).splice(index, 1));
+}
+
+/** US-64: what to do with the items of a list. Places count before any item goes away. */
+export interface ListChange {
+  change?: ReadonlyMap<number, SongValue>;
+  remove?: ReadonlySet<number>;
+  /** They come after the last one. */
+  add?: readonly SongValue[];
+}
+
+/** The items after a change. Items that stay are the same ones as before. */
+export const changedList = <T>(
+  items: readonly T[],
+  change: { change?: ReadonlyMap<number, T>; remove?: ReadonlySet<number>; add?: readonly T[] },
+): T[] => [
+  ...items.map((item, i) => change.change?.get(i) ?? item).filter((_, i) => !change.remove?.has(i)),
+  ...(change.add ?? []),
+];
+
+/** A list with a line for each item, or on one line where the file has no lines of its own. */
+export function setListInSong(text: string, path: SongPath, value: SongValue[]): string {
+  const holder = read(text).getIn(path.slice(0, -1), true);
+  if (!value.length || !isMap(holder) || holder.flow || !holder.items.length)
+    return setInSong(text, path, value);
+  const newline = text.includes("\r\n") ? "\r\n" : "\n";
+  const start = rangeOf((holder.items[0] as Pair).key as Node)[0];
+  const indent = " ".repeat(start - lineStart(text, start) + 2);
+  return setInSong(text, path, value, value.map((item) => `${newline}${indent}- ${inline(item)}`).join(""));
+}
+
+/**
+ * Changes many items of a list at once, because a file with thousands of them takes a while to read.
+ * Lines of items that stay are not touched.
+ */
+export function editListInSong(text: string, path: SongPath, wanted: ListChange): string {
+  const { change = new Map<number, SongValue>(), remove = new Set<number>(), add = [] } = wanted;
+  let own = unshare(text, path);
+  const next = changedList(valueAt(own, path) as SongValue[], wanted);
+  if ([...change.keys(), ...remove].some((i) => !isNode(read(own).getIn([...path, i], true))))
+    throw new Error(`${path.join(".")} has fewer items in this file.`);
+  const isEnded = own.endsWith("\n");
+  const newline = own.includes("\r\n") ? "\r\n" : "\n";
+  if (!isEnded) own += newline;
+  const { items, dashes } = listAt(own, path);
+  const gone = items.filter((_, i) => remove.has(i)).length;
+  if (gone === items.length || (gone && !dashes)) return setListInSong(text, path, next);
+  /** The start of the line after an item. */
+  const after = (item: Node) => {
+    const end = lineEnd(
+      own,
+      own.slice(rangeOf(item)[0], contentEnd(item)).trimEnd().length + rangeOf(item)[0],
+    );
+    return own.indexOf("\n", end) + 1;
+  };
+  const edits: Edit[] = [];
+  for (const [i, value] of change) {
+    if (remove.has(i)) continue;
+    edits.push({ from: rangeOf(items[i]!)[0], to: contentEnd(items[i]!), text: inline(value) });
+  }
+  for (const i of dashes ? remove : [])
+    edits.push({ from: lineStart(own, dashes![i]!), to: after(items[i]!), text: "" });
+  if (add.length) {
+    const last = items.at(-1)!;
+    const at = dashes ? after(last) : contentEnd(last);
+    const dash = dashes?.at(-1);
+    const indent = dash === undefined ? "" : own.slice(lineStart(own, dash), dash);
+    const written = add.map((item) =>
+      dashes ? `${indent}- ${inline(item)}${newline}` : `, ${inline(item)}`,
+    );
+    edits.push({ from: at, to: at, text: written.join("") });
+  }
+  // From the end, so that the places before it stay right.
+  edits.sort((a, b) => b.from - a.from || b.to - a.to);
+  const pieces: string[] = [];
+  let rest = own.length;
+  for (const { from, to, text } of edits) {
+    pieces.push(own.slice(to, rest), text);
+    rest = from;
+  }
+  let result = own.slice(0, rest) + pieces.reverse().join("");
+  if (!isEnded) result = result.slice(0, -newline.length);
+  return proven(text, result, path, (holder) => (holder[path.at(-1)!] = next));
 }
 
 type Fields = Record<string | number, SongValue>;

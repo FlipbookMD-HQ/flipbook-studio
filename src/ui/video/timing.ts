@@ -23,11 +23,11 @@ export function timingOf(sound: SongSound, energy: Energy | null, beatsPerBar: n
     })),
     notes: sound.notes
       .filter(({ part }) => !isMuted.has(part))
-      .map((note) => ({
-        ...note,
-        time: round(note.time),
-        duration: round(note.duration),
-        velocity: round(note.velocity),
+      .map(({ part, time, duration, pitch, velocity }) => ({
+        ...{ part, pitch },
+        time: round(time),
+        duration: round(duration),
+        velocity: round(velocity),
       })),
     energy: {
       rate: 60,
