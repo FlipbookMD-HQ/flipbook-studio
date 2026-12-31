@@ -123,45 +123,53 @@ test("a click selects, another click takes the object behind, and the list alway
   expect(await readFile(file(SCENE), "utf8")).toBe(FLAT);
 });
 
-test("a flat object follows the pointer in both formats, and one Undo brings it back", async ({ page }) => {
-  await open(page, FLAT);
-  await row(page, "front").click();
-  await drag(page, "move", 0.7, 0.3);
-  await isAt(page, "move", 0.7, 0.3);
-  await isAt(page, "move", 0.7, 0.3, "9x16");
-  await isNear(page, "Across", 0.4);
-  await isNear(page, "Up", 0.4);
-  await drag(page, "move", 0.3, 0.6, "9x16");
-  await isAt(page, "move", 0.3, 0.6);
-  await undo(page).click();
-  await isAt(page, "move", 0.7, 0.3);
-  await undo(page).click();
-  await isAt(page, "move", 0.5, 0.5);
-  await expect(undo(page)).toBeDisabled();
-});
+test(
+  "a flat object follows the pointer in both formats, and one Undo brings it back",
+  { tag: "@browsers" },
+  async ({ page }) => {
+    await open(page, FLAT);
+    await row(page, "front").click();
+    await drag(page, "move", 0.7, 0.3);
+    await isAt(page, "move", 0.7, 0.3);
+    await isAt(page, "move", 0.7, 0.3, "9x16");
+    await isNear(page, "Across", 0.4);
+    await isNear(page, "Up", 0.4);
+    await drag(page, "move", 0.3, 0.6, "9x16");
+    await isAt(page, "move", 0.3, 0.6);
+    await undo(page).click();
+    await isAt(page, "move", 0.7, 0.3);
+    await undo(page).click();
+    await isAt(page, "move", 0.5, 0.5);
+    await expect(undo(page)).toBeDisabled();
+  },
+);
 
-test("resizes, stretches and turns with the pointer, and keeps the comments", async ({ page }) => {
-  await open(page, FLAT);
-  await row(page, "front").click();
-  // A side of 0.6 is 30% of the height, so its corner is at 65%.
-  const corner = 0.5 + 0.15 * (9 / 16);
-  await isAt(page, "corner", corner, 0.65);
-  await drag(page, "corner", 0.5 + (corner - 0.5) * 2, 0.8);
-  await isNear(page, "Width", 1.2);
-  await isNear(page, "Height", 1.2);
-  await drag(page, "width", 0.6, 0.5);
-  await isNear(page, "Width", 0.1 * 2 * 2 * (16 / 9));
-  await isNear(page, "Height", 1.2);
-  await undo(page).click();
-  await isNear(page, "Width", 1.2);
-  await drag(page, "turn", 0.8, 0.5);
-  await isNear(page, "Turn degrees", -90, 1);
-  const text = await save(page);
-  expect(nodeIn(text, "front").rotation[2]).toBeCloseTo(-90, 0);
-  for (const comment of ["# My scene.", "# The large one is behind.", "} # blue"])
-    expect(text).toContain(comment);
-  expect(nodeIn(text, "back")).toEqual(nodeIn(FLAT, "back"));
-});
+test(
+  "resizes, stretches and turns with the pointer, and keeps the comments",
+  { tag: "@browsers" },
+  async ({ page }) => {
+    await open(page, FLAT);
+    await row(page, "front").click();
+    // A side of 0.6 is 30% of the height, so its corner is at 65%.
+    const corner = 0.5 + 0.15 * (9 / 16);
+    await isAt(page, "corner", corner, 0.65);
+    await drag(page, "corner", 0.5 + (corner - 0.5) * 2, 0.8);
+    await isNear(page, "Width", 1.2);
+    await isNear(page, "Height", 1.2);
+    await drag(page, "width", 0.6, 0.5);
+    await isNear(page, "Width", 0.1 * 2 * 2 * (16 / 9));
+    await isNear(page, "Height", 1.2);
+    await undo(page).click();
+    await isNear(page, "Width", 1.2);
+    await drag(page, "turn", 0.8, 0.5);
+    await isNear(page, "Turn degrees", -90, 1);
+    const text = await save(page);
+    expect(nodeIn(text, "front").rotation[2]).toBeCloseTo(-90, 0);
+    for (const comment of ["# My scene.", "# The large one is behind.", "} # blue"])
+      expect(text).toContain(comment);
+    expect(nodeIn(text, "back")).toEqual(nodeIn(FLAT, "back"));
+  },
+);
 
 test("an object in a turned group follows the pointer, and so does the group", async ({ page }) => {
   await open(
@@ -188,7 +196,7 @@ test("an object in a turned group follows the pointer, and so does the group", a
   await expect(selected(page)).toHaveText("g");
 });
 
-test("moves in 3D with the picture, and along one axis at a time", async ({ page }) => {
+test("moves in 3D with the picture, and along one axis at a time", { tag: "@browsers" }, async ({ page }) => {
   await open(
     page,
     scene(`  - { id: box, type: shape, space: 3d, shape: box, size: [1, 1, 1], position: [1, 0.5, 0] }`),

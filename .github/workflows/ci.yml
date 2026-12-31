@@ -12,17 +12,38 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Everything else (lint, types, build, package, audit and browser tests) runs before a push, on the
-# computer of whoever pushes. See lefthook.yml.
+# Everything else (lint, types, build, package, audit and browser tests) runs before a push or a merge,
+# on the computer of whoever does it. See CONTRIBUTING.md.
 jobs:
+  # A change of documents starts no other job. The list is the one of isDoc in scripts/affected.mjs.
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Look for more than documents
+        id: files
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/changed-code.mjs "$BASE" >> "$GITHUB_OUTPUT"
+
   unit:
     name: Unit tests of ${{ matrix.module }} on Node.js ${{ matrix.node }}
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         module: [songs, videos, kits, ai, decks]
-        node: [22, 24]
+        # One version is enough for a pull request; main gets both.
+        node: ${{ fromJSON(github.event_name == 'pull_request' && '[22]' || '[22, 24]') }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,8 +72,11 @@ jobs:
   passed:
     name: Unit tests
     if: always()
-    needs: unit
+    needs: [changes, unit]
     runs-on: ubuntu-latest
     steps:
-      - name: Every module passed
-        run: test "${{ needs.unit.result }}" = success
+      - name: Every module passed, or only documents changed
+        env:
+          CODE: ${{ needs.changes.outputs.code }}
+          UNIT: ${{ needs.unit.result }}
+        run: test "$UNIT" = success || { test "$CODE" = false && test "$UNIT" = skipped; }

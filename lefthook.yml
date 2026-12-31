@@ -1,33 +1,10 @@
-# Every check runs on this computer before a push. GitHub only repeats the unit tests.
-# By hand: `npm run ci`. In an emergency: `git push --no-verify`.
+# The checks run on this computer. A push runs what the changes can break; a push to main or of a tag
+# runs everything. GitHub only repeats the unit tests of a pull request. See CONTRIBUTING.md.
+# In an emergency: `git push --no-verify`.
 output: [meta, summary, failure, execution_out]
 
 pre-push:
   jobs:
     - name: local checks
-      run: node scripts/pre-push.mjs
+      run: node scripts/checks.mjs --push
       use_stdin: true
-
-# Not a git hook: `npm run ci` starts it.
-local-ci:
-  # Each step is only worth its time when the one before was right.
-  piped: true
-  jobs:
-    - name: build
-      run: npm run build
-    - group:
-        parallel: true
-        jobs:
-          - name: lint
-            run: npm run lint
-          - name: types
-            run: npm run typecheck
-          - name: unit tests
-            run: npm test -- --reporter=dot
-          - name: package
-            run: npm pack --dry-run --ignore-scripts
-          - name: audit
-            run: npm audit --audit-level=high
-    # Alone, because the previews are timed.
-    - name: browser tests
-      run: npm run e2e -- --reporter=line

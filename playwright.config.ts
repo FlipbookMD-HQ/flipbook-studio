@@ -13,33 +13,33 @@ const fresh = (workspace: string, port: number, source = "") => {
   return { ...server, command: `node e2e/fresh-workspace.mjs ${workspace} ${source} && ${server.command}` };
 };
 
-const IN_ALL = [
-  "sound.spec.ts",
-  "video-preview.spec.ts",
-  "video-placing.spec.ts",
-  "video-framing.spec.ts",
-  "video-animating.spec.ts",
-];
-// US-89, US-90, US-91, US-68: on GitHub, Firefox shows no scene and plays no sound, so it checks videos only on a developer's computer.
-const IN_FIREFOX = process.env.CI ? ["sound.spec.ts"] : IN_ALL;
-
-// US-88: these make real videos, which keeps the whole computer busy. Other tests are timed, so they go first.
+// US-80, US-89: sound and pictures are made by the browser itself, and measured while they play. They run
+// alone (scripts/checks.mjs), in all three browsers.
+const TIMED = ["sound.spec.ts", "video-preview.spec.ts"];
+// US-90, US-91, US-68: work on a scene. Only the tests of the pointer and the drawing, with the tag
+// @browsers, depend on the browser. The rest runs in Chromium.
+const SCENES = ["video-placing.spec.ts", "video-framing.spec.ts", "video-animating.spec.ts"];
+// US-88: these make real videos, which keeps the whole computer busy.
 const EXPORTS = ["video-export.spec.ts", "video-goal.spec.ts", "video-send.spec.ts", "video-walk.spec.ts"];
+
+/** A project tests whole files, or only the tagged tests of the scenes. */
+const other = (name: string, device: keyof typeof devices) => ({
+  name,
+  use: { ...devices[device] },
+  testMatch: [...TIMED, ...SCENES],
+  // The title of a test starts with its file.
+  grep: new RegExp(`${TIMED.map((file) => file.replaceAll(".", "\\.")).join("|")}|@browsers`),
+});
 
 export default defineConfig({
   testDir: "e2e",
+  // To run one group: `npx playwright test --project=pages`.
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: EXPORTS },
-    // US-80, US-89, US-90, US-91, US-68: sound and scenes are made by the browser itself, so they are checked in all three.
-    { name: "firefox", use: { ...devices["Desktop Firefox"] }, testMatch: IN_FIREFOX },
-    { name: "webkit", use: { ...devices["Desktop Safari"] }, testMatch: IN_ALL },
-    // To run only these: `npx playwright test --project=exports --no-deps`.
-    {
-      name: "exports",
-      use: { ...devices["Desktop Chrome"] },
-      testMatch: EXPORTS,
-      dependencies: ["chromium", "firefox", "webkit"],
-    },
+    { name: "pages", use: { ...devices["Desktop Chrome"] }, testIgnore: [...TIMED, ...EXPORTS] },
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, testMatch: TIMED },
+    other("firefox", "Desktop Firefox"),
+    other("webkit", "Desktop Safari"),
+    { name: "exports", use: { ...devices["Desktop Chrome"] }, testMatch: EXPORTS },
   ],
   webServer: [
     studio("fixtures/ws", 4391),

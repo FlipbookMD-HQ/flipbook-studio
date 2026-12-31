@@ -14,13 +14,22 @@ npm run lint && npm run typecheck
 
 ### Checks before a push
 
-`npm install` sets up a git hook with [Lefthook](https://lefthook.dev). Every `git push` first runs all checks on your computer: build, lint, types, unit tests, package, audit and the browser tests in Chromium, Firefox and WebKit. It takes about five minutes, and a failed check stops the push. Content that has passed once is not checked again.
+`npm install` sets up a git hook with [Lefthook](https://lefthook.dev). The checks run on your computer, in two sizes:
+
+| Command         | What it runs                                                                                    | When                                       |
+| --------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `npm run check` | Lint, types, and the tests that your changes can break, in Chromium. Also works before a commit | While you work. Every `git push` starts it |
+| `npm run ci`    | Everything, with sound and drawing in Chromium, Firefox and WebKit. Commit first                | Before a merge into `main` and a release   |
 
 - **Before the first time:** `npx playwright install`, and ffmpeg for video exports.
-- **By hand:** commit, then `npm run ci`.
+- **Before a merge:** GitHub cannot see whether `npm run ci` passed, so run it yourself.
+- **After a failure:** run `npm run ci` again. On the same commit it repeats only what failed or did not run.
+- **Nothing runs twice:** content that has passed is not checked again, and `npm run check` looks at what changed since then.
+- **Your computer stays usable:** the checks use about half of it. `npm run ci -- --fast` uses all of it, and `-- --plan` only says what would run.
+- **Which browser tests belong to which files** is in `scripts/affected.mjs`. A file without a rule runs all of them.
 - **In an emergency:** `git push --no-verify`.
 
-GitHub only runs the unit tests, one job for each module (`npm test -- --project songs`). Its computers have no graphics card, so the browser tests do not run there.
+GitHub only runs the unit tests, one job for each module (`npm test -- --project songs`): with Node.js 22 for a pull request, and also 24 on `main`. Its computers have no graphics card, so the browser tests do not run there. A change of documents only starts no tests.
 
 Run your build with `node bin/flipbook-studio.js ~/decks`, or run `npm link` once to get a `flipbook-studio` command you can use from any folder.
 

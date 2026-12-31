@@ -29,7 +29,8 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
-    "ci": "node scripts/pre-push.mjs --now",
+    "check": "node scripts/checks.mjs",
+    "ci": "node scripts/checks.mjs --full",
     "prepack": "npm run build"
   },
   "dependencies": {
