@@ -1,4 +1,4 @@
-import type { Score } from "@flipbook-md/score/browser";
+import { parseScore, type Score } from "@flipbook-md/score/browser";
 import { copyInSong, insertInSong, removeFromSong, removeItemFromSong, setInSong, valueAt } from "./edit";
 import { firstFree } from "./sounds";
 
@@ -28,6 +28,16 @@ export function renamePart(text: string, score: Score, index: number, to: string
     throw new Error(`There is already a part called "${to}". "${freeId(score, to)}" is free.`);
   }
   return rename(text, index, to);
+}
+
+/** Why a part cannot get this name, or null. Changes nothing. */
+export function renameProblem(text: string, score: Score, index: number, to: string): string | null {
+  try {
+    const { score: renamed, issues } = parseScore(renamePart(text, score, index, to));
+    return renamed ? null : issues[0]!.hint;
+  } catch (error) {
+    return (error as Error).message;
+  }
 }
 
 /** Copies a part with its music. The copy comes right after it. */

@@ -12,7 +12,8 @@ import type { Score } from "@flipbook-md/score/browser";
 import * as arrange from "./blocks";
 import type { SongEdits } from "./document";
 import { NumberField, TextField } from "./fields";
-import { addPart, copyPart, freeId, removePart, renamePart } from "./parts";
+import { type LinkedChange, LinkedPart, type PartLinks } from "./LinkedPart";
+import { addPart, copyPart, freeId, removePart, renamePart, renameProblem } from "./parts";
 import { placeOf } from "./Pattern";
 import { beatsOf, type Player, timeAt } from "./player";
 import { addPoint, bpmAt, freeBeat, rangeOf, removePoint, setPoint, type TempoRange } from "./tempo";
@@ -47,6 +48,7 @@ export function Timeline({
   onSelect,
   player,
   readOnly,
+  links = null,
 }: {
   doc: SongEdits;
   score: Score;
@@ -55,6 +57,8 @@ export function Timeline({
   onSelect: (id: string) => void;
   player: Player;
   readOnly: boolean;
+  /** US-86: the scenes that follow this song, if any. */
+  links?: PartLinks | null;
 }) {
   const sound = useSyncExternalStore(player.subscribe, () => player.sound);
   const endBeat = sound?.endBeat ?? arrange.guessEnd(score);
@@ -69,6 +73,7 @@ export function Timeline({
   const [refused, setRefused] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const [asking, setAsking] = useState(false);
+  const [linked, setLinked] = useState<LinkedChange | null>(null);
 
   /** The chosen tempo, if any. */
   const [tempoAt, setTempoAt] = useState<number | null>(null);
@@ -179,9 +184,32 @@ export function Timeline({
     const id = freeId(score, part.id);
     act(() => doc.edit((text) => copyPart(text, index, id)), id);
   };
+  const next = score.parts[index + 1] ?? score.parts[index - 1];
+  const dropFromSong = () => act(() => doc.edit((text) => removePart(text, index)), next!.id);
   const drop = () => {
-    const next = score.parts[index + 1] ?? score.parts[index - 1];
-    if (next) act(() => doc.edit((text) => removePart(text, index)), next.id);
+    if (!next) return;
+    const uses = links?.usesOf(part.id);
+    if (uses) setLinked({ id: part.id, to: null, uses });
+    else dropFromSong();
+  };
+  const renameInSong = (to: string) =>
+    act(() => doc.edit((text, score) => renamePart(text, score, index, to)), to);
+  function rename(to: string) {
+    const uses = to === part.id ? null : links?.usesOf(part.id);
+    if (!uses) return renameInSong(to);
+    // A name that cannot be used is no reason to ask.
+    let problem: string | null = null;
+    doc.edit((text, score) => {
+      problem = renameProblem(text, score, index, to);
+      return text;
+    });
+    if (!problem) setLinked({ id: part.id, to, uses });
+    return problem;
+  }
+  /** Closes the question when it was answered. */
+  const answered = (problem: string | null) => {
+    if (!problem) setLinked(null);
+    return problem;
   };
   const only = score.parts.length === 1;
   const before = at ? (blocks[at - 1]!.to ?? last) : 0;
@@ -265,12 +293,7 @@ export function Timeline({
           key={`name of ${part.id}`}
           label="Part name"
           value={part.id}
-          onChange={(typed) => {
-            const id = typed.trim();
-            const problem = doc.edit((text, score) => renamePart(text, score, index, id));
-            if (!problem) onSelect(id);
-            return problem;
-          }}
+          onChange={(typed) => rename(typed.trim())}
         />
         <div className="field">
           <span>Parts</span>
@@ -314,6 +337,19 @@ export function Timeline({
             setAsking(false);
             drop();
           }}
+        />
+      ) : null}
+      {linked && links ? (
+        <LinkedPart
+          change={linked}
+          onBoth={() => {
+            const { id, to } = linked;
+            return answered(
+              to === null ? act(() => links.remove(id), next!.id) : act(() => links.rename(id, to), to),
+            );
+          }}
+          onSong={() => answered(linked.to === null ? dropFromSong() : renameInSong(linked.to))}
+          onKeep={() => setLinked(null)}
         />
       ) : null}
     </section>

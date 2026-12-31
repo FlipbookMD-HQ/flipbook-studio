@@ -104,7 +104,7 @@ describe("opening a video", () => {
   it("returns both texts, their fingerprints and the files of the scene", async () => {
     const { open, call } = await setup();
     const { video, scene, song, files, draft } = await open();
-    expect(video).toEqual({ id: ID, path: "clip", title: "My clip", otherScenes: 0, issues: [] });
+    expect(video).toEqual({ id: ID, path: "clip", title: "My clip", otherScenes: [], issues: [] });
     expect(scene).toEqual({ file: "main.scene.yml", text: SCENE, hash: sha(SCENE), issues: [] });
     expect(song).toEqual({ file: "track.score.yml", text: SONG, hash: sha(SONG), issues: [] });
     expect(files).toEqual([
@@ -132,11 +132,23 @@ describe("opening a video", () => {
     expect(opened.scene.issues).toEqual([]);
   });
 
-  it("opens the first of several scenes, and says how many there are", async () => {
+  it("opens the first of several scenes, and tells which parts the others follow", async () => {
     const project =
-      "version: 1\ntitle: Two\nscenes: [main.scene.yml, two.scene.yml]\nscore: track.score.yml\n";
-    const { open } = await setup({ "clip/project.yml": project, "clip/two.scene.yml": SCENE });
-    expect(await open()).toMatchObject({ video: { otherScenes: 1 }, scene: { file: "main.scene.yml" } });
+      "version: 1\ntitle: Two\nscenes: [main.scene.yml, two.scene.yml, odd.scene.yml]\nscore: track.score.yml\n";
+    const { open } = await setup({
+      "clip/project.yml": project,
+      "clip/two.scene.yml": SCENE,
+      "clip/odd.scene.yml": "version: [",
+    });
+    expect(await open()).toMatchObject({
+      video: {
+        otherScenes: [
+          { file: "two.scene.yml", parts: ["lead"] },
+          { file: "odd.scene.yml", parts: null },
+        ],
+      },
+      scene: { file: "main.scene.yml" },
+    });
   });
 
   it("opens the scene when the song is missing or outside the project", async () => {
