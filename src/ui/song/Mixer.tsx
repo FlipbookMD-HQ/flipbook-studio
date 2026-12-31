@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Part, Score } from "@flipbook-md/score/browser";
 import type { SongEdits } from "./document";
+import { Effects } from "./Effects";
 import { NumberField } from "./fields";
 import { LOUDEST, placesOf, toDb, tooLoudBy } from "./mix";
 import type { Player } from "./player";
@@ -48,7 +49,7 @@ export function Mixer({
       <h2 id="mixer-title">Mixer</h2>
       <Meter player={player} />
       <ul className="strips">
-        {parts.map(({ id, gain, pan, mute = false }, i) => (
+        {parts.map(({ id, gain, pan, mute = false, effects = [] }, i) => (
           <li key={id} role="group" aria-label={id} data-silent={heard[i]!.gain ? undefined : ""}>
             <strong title={id}>{id}</strong>
             <div className="strip-switches">
@@ -87,6 +88,7 @@ export function Mixer({
                 onChange={(value, drag) => doc.set(["parts", i, "pan"], value, drag)}
               />
             </fieldset>
+            <Effects doc={doc} index={i} effects={effects} readOnly={readOnly} />
           </li>
         ))}
       </ul>

@@ -56,6 +56,24 @@ test("saves first, and writes the same audio as Score", async ({ page }) => {
   await expect(page.getByTestId("save-state")).toHaveText("Saved");
 });
 
+// US-84
+test("exports effects, and says when one was still heard at the end", async ({ page }) => {
+  await open(page, "band");
+  const bell = page.getByTestId("mixer").getByRole("group", { name: "bell", exact: true });
+  await bell.getByRole("button", { name: "Effects" }).click();
+  await bell.getByRole("button", { name: "Add echo" }).click();
+  await bell.getByRole("button", { name: "Add reverb" }).click();
+  await button(page, "Export").click();
+  await press(page, "Save and export");
+  await expect(state(page)).toContainText("The song is exported.");
+  await expect(page.getByTestId("export-warnings")).toContainText(
+    /An echo or reverb still sounded when the track ended and was faded out, in: "bell"\./,
+  );
+  const text = await readFile(at("band.score.yml"), "utf8");
+  const wav = encodeWav(await renderScore(parseScore(text).score!));
+  expect((await readFile(at("build/band/track.wav"))).equals(wav)).toBe(true);
+});
+
 test("names muted parts, a song that is too loud and solo, before and after", async ({ page }) => {
   await open(page, "band");
   const strip = (id: string) => page.getByTestId("mixer").getByRole("group", { name: id, exact: true });

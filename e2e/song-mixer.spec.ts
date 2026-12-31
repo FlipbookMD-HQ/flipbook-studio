@@ -145,6 +145,68 @@ test("the meter shows a song that is too loud, a quiet one and silence", async (
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
 });
 
+// US-84
+test("adds, changes, reorders, bypasses and removes effects while the song plays", async ({ page }) => {
+  await open(page);
+  const before = await readFile(BAND, "utf8");
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  const bell = strip(page, "bell");
+  const now = bell.getByTestId("effects-now");
+  const effect = (name: string) => bell.getByRole("listitem", { name: new RegExp(`^${name}, effect`) });
+  const saved = async () => parseScore(await save(page)).score!.parts[5]!.effects;
+  await expect(now).toHaveText("None");
+  await button(page, "bell", "Effects").click();
+  await button(page, "bell", "Add echo").click();
+  await button(page, "bell", "Add filter").click();
+  await expect(now).toHaveText("Echo → Filter");
+  await effect("Echo").getByRole("textbox", { name: "Time" }).fill("1/3");
+  await effect("Echo").getByRole("textbox", { name: "Time" }).press("Enter");
+  await effect("Echo").getByRole("textbox", { name: "Feedback" }).fill("0.95");
+  await effect("Echo").getByRole("textbox", { name: "Feedback" }).press("Enter");
+  await expect(effect("Echo").getByRole("alert")).toContainText("at most 0.9");
+  await effect("Echo").getByRole("textbox", { name: "Feedback" }).press("Escape");
+  await effect("Filter").getByRole("combobox", { name: "Keeps" }).selectOption("high");
+  expect(await saved()).toEqual([
+    { kind: "echo", time: expect.closeTo(1 / 3), feedback: 0.4, mix: 0.3 },
+    { kind: "filter", type: "high", cutoff: 1200, q: 0.7 },
+  ]);
+
+  // The order, with the keyboard. The effect keeps the focus.
+  await effect("Filter").getByRole("button", { name: "Move Filter earlier" }).press("Enter");
+  await expect(now).toHaveText("Filter → Echo");
+  await expect(effect("Filter")).toBeFocused();
+  await effect("Filter").getByRole("button", { name: "Bypass" }).click();
+  await expect(now).toHaveText("Filter (off) → Echo");
+  expect(await saved()).toMatchObject([{ kind: "filter", cutoff: 1200, bypass: true }, { kind: "echo" }]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(now).toHaveText("Filter → Echo");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(now).toHaveText("Echo → Filter");
+  await page.getByRole("button", { name: "Redo" }).click();
+
+  // A drag is one step.
+  const slider = effect("Echo").getByRole("slider", { name: "Mix slider" });
+  await slider.focus();
+  await slider.press("End");
+  await expect(slider).toHaveAttribute("aria-valuetext", "100%");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(slider).toHaveAttribute("aria-valuetext", "30%");
+
+  await button(page, "bell", "Add reverb").click();
+  await button(page, "bell", "Add reverb").click();
+  await expect(button(page, "bell", "Add echo")).toBeDisabled();
+  await expect(bell).toContainText("A part can have 4 effects.");
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  for (const name of ["Filter", "Echo", "Reverb", "Reverb"])
+    await effect(name)
+      .first()
+      .getByRole("button", { name: `Remove ${name}` })
+      .click();
+  await expect(now).toHaveText("None");
+  // The file is as it was before the first one.
+  expect(await save(page)).toBe(before);
+});
+
 test("solo can be used by who may not change the song", async ({ page }) => {
   // The same page as a viewer of a team sees it.
   await page.route("**/api/auth/session", async (route) => {
