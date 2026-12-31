@@ -118,7 +118,9 @@ Studio first shows what it found: the title, the sections, the images it will ke
 
 Songs live in the same folder as your decks. A song is a folder with a `project.yml` and a `track.score.yml`, or a single `<name>.score.yml` file. [Your first song](docs/first-song.md) goes from an empty folder to a finished file.
 
+- **Notes can be written by hand.** Under the pattern of a part, **Edit the notes by hand** turns what the rules play into single notes. Draw, move and stretch them on a grid, choose several with Shift, and set how hard they are played. Notes outside the scale are allowed and marked. Everything also works with the keyboard, and **Go back to the rules** brings the rules back.
 - **The tempo can change** along the song. On the timeline, **Add a tempo change** puts a point on the tempo line. Drag it up or down for the speed and sideways for the place, or use the arrow keys. A change happens at once or little by little, and every part follows it.
+- **Recordings, such as a voice, can be parts.** **Add a recording** on the timeline takes any sound file that your browser can read, up to 300 seconds and 100 MB; WAV and MP3 always work. Studio stores it as WAV in the project's `assets` folder, so it goes with the project. Drag it to move it, and drag its edges to cut it; the file itself stays whole. It keeps its speed when the tempo changes. In the mixer it has a volume, pan and effects like any part. A scene can follow how loud it is, but it has no notes.
 - **Effects** shape a whole part: open **Effects** on the part in the mixer and add up to four filters, echoes and reverbs. The sound goes through them from top to bottom. Move, bypass or change them while the song plays.
 - **Export** writes `track.wav`, `track.mid` and `beats.json` to the song's `build/` folder, or to `build/<name>/` for a single file. They are the same files that `flipbook score export` makes with the same version of Flipbook Score.
 - **Muted parts are left out** of the export. Solo changes only what you hear in Studio.
@@ -141,6 +143,7 @@ A video is a Flipbook Motion project: a folder with a `project.yml` that names a
 - **Outside the picture:** the list and a line under the pictures name objects that are not seen at this moment. It is only a hint, because some scenes do this on purpose.
 - **An object that an animation moves** cannot be dragged. Studio offers to move a group around it, or its whole movement.
 - **On a slow computer** the preview leaves out pictures, never sound. The exported videos have every picture.
+- **A part that the scene follows** can get another name in the song and the scene at once. Before you remove such a part, Studio lists its animations, which go with it. Both are one step for **Undo**. Other scenes of the project that use the part are named, not changed.
 - **Export videos** saves your work, makes the music again and writes a vertical and a horizontal video into the project's `build` folder. You can choose one of them, or a smaller file. It needs ffmpeg and Chromium, and shows how to install what is missing. You can close the page: the export goes on, and the window shows it again. A cancelled or failed export leaves only complete videos. On the same computer, the files are the same as those of `flipbook motion export`.
 - **Send to a deck** puts a finished video on a new slide or at the end of one that is there. If the deck already has it, you choose whether to replace it or keep both. One **Undo** in the deck takes it out again. A deck takes videos of up to 64 MB, and plays them without sound; the deck's own MP4 export has the sound.
 - **Scene** and **Song** switch between the two. They share one Undo and one Save, and Studio never saves only half of a change.
@@ -229,7 +232,7 @@ npm uninstall -g @flipbook-md/studio
 To try a specific version without installing it, use its link from the [releases page](https://github.com/FlipbookMD-HQ/flipbook-studio/releases):
 
 ```sh
-npx https://github.com/FlipbookMD-HQ/flipbook-studio/releases/download/v0.8.0/flipbook-studio.tgz ~/decks
+npx https://github.com/FlipbookMD-HQ/flipbook-studio/releases/download/v0.9.0/flipbook-studio.tgz ~/decks
 ```
 
 ### Troubleshooting

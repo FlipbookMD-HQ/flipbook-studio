@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { loadFile } from "../src/ui/song/audio-files.js";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { renderScore } from "@flipbook-md/score";
@@ -23,7 +24,7 @@ beforeAll(async () => {
 type Answer<T extends SoundAnswer["type"]> = Extract<SoundAnswer, { type: T }>;
 function setup() {
   const answers: SoundAnswer[] = [];
-  const make = createSoundMaker(engine, (answer) => void answers.push(answer));
+  const make = createSoundMaker(engine, (answer) => void answers.push(answer), loadFile);
   const all = <T extends SoundAnswer["type"]>(type: T) =>
     answers.filter((answer): answer is Answer<T> => answer.type === type);
   let version = 0;

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { loadFile } from "../src/ui/song/audio-files.js";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderScore } from "@flipbook-md/score";
@@ -35,7 +36,11 @@ type Answer<T extends SoundAnswer["type"]> = Extract<SoundAnswer, { type: T }>;
 function setup(change: Partial<Engine> = {}) {
   const answers: SoundAnswer[] = [];
   const renderSection = vi.fn(change.renderSection ?? real.renderSection);
-  const make = createSoundMaker({ ...real, ...change, renderSection }, (answer) => void answers.push(answer));
+  const make = createSoundMaker(
+    { ...real, ...change, renderSection },
+    (answer) => void answers.push(answer),
+    loadFile,
+  );
   const all = <T extends SoundAnswer["type"]>(type: T) =>
     answers.filter((answer): answer is Answer<T> => answer.type === type);
   let version = 0;

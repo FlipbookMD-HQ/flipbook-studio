@@ -219,6 +219,10 @@ export type VideoFile = z.infer<typeof VideoFileSchema>;
 export const AddVideoFileResponseSchema = z.object({ src: z.string(), file: VideoFileSchema });
 export type AddVideoFileResponse = z.infer<typeof AddVideoFileResponseSchema>;
 
+/** US-66: POST /api/songs/:id/files, and for a video when the file is a recording. */
+export const AddRecordingResponseSchema = z.object({ src: z.string() });
+export type AddRecordingResponse = z.infer<typeof AddRecordingResponseSchema>;
+
 /** The scene or the song of a video, as it is on disk. */
 export const VideoTextSchema = z.object({
   /** Inside the project. */
@@ -239,13 +243,17 @@ export type VideoTexts = z.infer<typeof VideoTextsSchema>;
 export const VideoDraftSchema = VideoTextsSchema.extend({ savedAt: z.iso.datetime() });
 export type VideoDraft = z.infer<typeof VideoDraftSchema>;
 
+/** US-86: a scene of the project that is not open. `parts` is null when the file cannot be read. */
+export const OtherSceneSchema = z.object({ file: z.string(), parts: z.array(z.string()).nullable() });
+export type OtherScene = z.infer<typeof OtherSceneSchema>;
+
 export const VideoDetailSchema = z.object({
   video: z.object({
     id: z.string(),
     path: z.string(),
     title: z.string(),
     /** Studio opens only the first scene of a project. */
-    otherScenes: z.number().int().nonnegative(),
+    otherScenes: z.array(OtherSceneSchema),
     /** Mistakes in `project.yml`, such as a song that is not there. */
     issues: z.array(SongIssueSchema),
   }),

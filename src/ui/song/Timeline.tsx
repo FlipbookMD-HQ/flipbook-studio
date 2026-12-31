@@ -8,14 +8,27 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import type { Score } from "@flipbook-md/score/browser";
+import type { PartAudio, Score } from "@flipbook-md/score/browser";
+import { AddRecording } from "./AddRecording";
+import { WAVE_RATE } from "./audio-files";
 import * as arrange from "./blocks";
 import type { SongEdits } from "./document";
 import { NumberField, TextField } from "./fields";
-import { addPart, copyPart, freeId, removePart, renamePart } from "./parts";
+import { type LinkedChange, LinkedPart, type PartLinks } from "./LinkedPart";
+import { addPart, copyPart, freeId, removePart, renamePart, renameProblem } from "./parts";
 import { placeOf } from "./Pattern";
 import { beatsOf, type Player, timeAt } from "./player";
-import { addPoint, bpmAt, freeBeat, rangeOf, removePoint, setPoint, type TempoRange } from "./tempo";
+import {
+  lengthOf,
+  moveRecording,
+  recordedPart,
+  type Recordings,
+  setRecording,
+  spanOf,
+  trimRecording,
+} from "./recording";
+import { RecordingFields } from "./RecordingFields";
+import { addPoint, bpmAt, clockOf, freeBeat, rangeOf, removePoint, setPoint, type TempoRange } from "./tempo";
 import { describePoint, heightOf, TEMPO, type TempoEdits, TempoFields, TempoPoints } from "./TempoLine";
 
 /** Pixels. The styles use the same sizes. */
@@ -27,6 +40,16 @@ const HANDLE = 8;
 /** The widest beat. */
 const MOST_ZOOM = 96;
 const ZOOM_STEP = 1.5;
+
+const WRITTEN =
+  "The notes of this part are written by hand, so it has no blocks. Move the notes, or go back to the rules first.";
+const RECORDED = "This part plays a recording once, so it has no other blocks. Copy the part instead.";
+
+/** Where a part is on the timeline. */
+const shownBlocks = (part: Score["parts"][number], tempo: Score["tempo"], known: Recordings, last: number) =>
+  recordedPart(part)
+    ? [spanOf(part.audio, tempo, lengthOf(part.audio, known), last)]
+    : arrange.blocksOf(part);
 
 const beats = (count: number) => {
   const short = Math.round(count * 100) / 100;
@@ -41,27 +64,36 @@ export const barStep = (barWidth: number) => {
 
 /** US-65: every part on its own track, and the blocks where it plays. */
 export function Timeline({
+  id: songId,
   doc,
   score,
+  recordings,
   index,
   onSelect,
   player,
   readOnly,
+  links = null,
 }: {
+  /** The song's. */
+  id: string;
   doc: SongEdits;
   score: Score;
+  /** US-66: what is known about the files that parts play. */
+  recordings: Recordings;
   /** The chosen part. */
   index: number;
   onSelect: (id: string) => void;
   player: Player;
   readOnly: boolean;
+  /** US-86: the scenes that follow this song, if any. */
+  links?: PartLinks | null;
 }) {
   const sound = useSyncExternalStore(player.subscribe, () => player.sound);
   const endBeat = sound?.endBeat ?? arrange.guessEnd(score);
   const last = arrange.lastBeat(endBeat);
   const { beatsPerBar } = score;
   const part = score.parts[index]!;
-  const blocks = arrange.blocksOf(part);
+  const blocks = shownBlocks(part, score.tempo, recordings, last);
   // The block of another part does not count any more.
   const [chosen, setChosen] = useState({ part: part.id, block: 0 });
   const at = chosen.part === part.id ? Math.min(chosen.block, blocks.length - 1) : 0;
@@ -69,6 +101,7 @@ export function Timeline({
   const [refused, setRefused] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const [asking, setAsking] = useState(false);
+  const [linked, setLinked] = useState<LinkedChange | null>(null);
 
   /** The chosen tempo, if any. */
   const [tempoAt, setTempoAt] = useState<number | null>(null);
@@ -111,6 +144,10 @@ export function Timeline({
 
   const describe = (id: string, all: arrange.Block[], i: number) => {
     const { from, to } = all[i]!;
+    if (score.parts.some((part) => part.id === id && part.notes)) return `${id}: notes written by hand`;
+    const known = score.parts.find((part) => part.id === id);
+    if (known?.audio)
+      return `${id}: recording, ${beats((to ?? last) - from)} from ${placeOf(from, beatsPerBar).toLowerCase()}`;
     const which = all.length > 1 ? `${id}, block ${i + 1} of ${all.length}` : id;
     return `${which}: ${beats((to ?? Math.max(last, from)) - from)} from ${placeOf(from, beatsPerBar).toLowerCase()}`;
   };
@@ -120,10 +157,26 @@ export function Timeline({
     if (id !== part.id) onSelect(id);
   };
 
+  /** US-66: moves or cuts a recording, and says where it is now. */
+  function changeRecording(p: number, next: PartAudio, drag: string | null = null) {
+    const problem = doc.edit((text, { parts }) => setRecording(text, p, parts[p]!.audio!, next), drag);
+    setRefused(problem);
+    if (problem) return problem;
+    const { tempo, parts } = doc.score;
+    const { id } = parts[p]!;
+    setChosen({ part: id, block: 0 });
+    setSaid(describe(id, [spanOf(next, tempo, lengthOf(next, recordings), last)], 0));
+    return null;
+  }
+
   /** Uses a new list of blocks for a part, and says where the block is now. */
   function change(p: number, next: arrange.Block[], block: number, drag: string | null = null) {
     // Read again: during a drag, the song may be newer than this page.
     const now = doc.score.parts[p]!;
+    if (now.notes) {
+      setRefused(WRITTEN);
+      return WRITTEN;
+    }
     const problem = doc.edit((text) => arrange.setBlocks(text, p, next, last), drag);
     setRefused(problem);
     if (problem) return problem;
@@ -132,6 +185,8 @@ export function Timeline({
     return null;
   }
   function add(p: number, length: number, after: number) {
+    if (score.parts[p]!.notes) return setRefused(WRITTEN);
+    if (score.parts[p]!.audio) return setRefused(RECORDED);
     const found = arrange.addBlock(arrange.blocksOf(score.parts[p]!), length, after, last);
     if (!found) return setRefused("There is no room for another block. Make one shorter first.");
     change(p, found.blocks, found.index);
@@ -145,13 +200,21 @@ export function Timeline({
 
   function onKeyDown(event: KeyboardEvent, p: number, i: number) {
     if (readOnly || event.ctrlKey || event.metaKey) return;
-    const all = arrange.blocksOf(score.parts[p]!);
+    const all = shownBlocks(score.parts[p]!, score.tempo, recordings, last);
     const { from, to } = all[i]!;
+    const { audio } = score.parts[p]!;
     const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
     if (step) {
       event.preventDefault();
       // From an edge between two beats, the next beat is the nearest one in that direction.
       const next = (beat: number) => (step < 0 ? Math.ceil(beat) : Math.floor(beat)) + step;
+      if (audio) {
+        const length = lengthOf(audio, recordings);
+        const cut = (edge: arrange.Edge, beat: number) =>
+          trimRecording(audio, edge, next(beat), score.tempo, length);
+        const cutTo = event.shiftKey ? cut("to", to ?? last) : event.altKey ? cut("from", from) : null;
+        return void changeRecording(p, cutTo ?? moveRecording(audio, next(from), last));
+      }
       const moved = event.shiftKey
         ? arrange.resizeBlock(all, i, "to", next(to ?? last), last)
         : event.altKey
@@ -165,12 +228,15 @@ export function Timeline({
     }
   }
 
-  function act(edit: () => string | null, next: string) {
+  /** The name field and the question of US-86 show a problem themselves. */
+  function perform(edit: () => string | null, next: string) {
     const problem = edit();
-    setRefused(problem);
-    if (!problem) onSelect(next);
-    return problem;
+    if (problem) return problem;
+    setRefused(null);
+    onSelect(next);
+    return null;
   }
+  const act = (edit: () => string | null, next: string) => setRefused(perform(edit, next));
   const create = () => {
     const id = freeId(score, "part");
     act(() => doc.edit((text, score) => addPart(text, score, id)), id);
@@ -179,9 +245,32 @@ export function Timeline({
     const id = freeId(score, part.id);
     act(() => doc.edit((text) => copyPart(text, index, id)), id);
   };
+  const next = score.parts[index + 1] ?? score.parts[index - 1];
+  const dropFromSong = () => doc.edit((text) => removePart(text, index));
   const drop = () => {
-    const next = score.parts[index + 1] ?? score.parts[index - 1];
-    if (next) act(() => doc.edit((text) => removePart(text, index)), next.id);
+    if (!next) return;
+    const uses = links?.usesOf(part.id);
+    if (uses) setLinked({ id: part.id, to: null, uses });
+    else act(dropFromSong, next.id);
+  };
+  const renameInSong = (to: string) =>
+    perform(() => doc.edit((text, score) => renamePart(text, score, index, to)), to);
+  function rename(to: string) {
+    const uses = to === part.id ? null : links?.usesOf(part.id);
+    if (!uses) return renameInSong(to);
+    // A name that cannot be used is no reason to ask.
+    let problem: string | null = null;
+    doc.edit((text, score) => {
+      problem = renameProblem(text, score, index, to);
+      return text;
+    });
+    if (!problem) setLinked({ id: part.id, to, uses });
+    return problem;
+  }
+  /** Closes the question when it was answered. */
+  const answered = (problem: string | null) => {
+    if (!problem) setLinked(null);
+    return problem;
   };
   const only = score.parts.length === 1;
   const before = at ? (blocks[at - 1]!.to ?? last) : 0;
@@ -192,12 +281,13 @@ export function Timeline({
     <section aria-labelledby="timeline-title" className="timeline" data-testid="timeline">
       <h2 id="timeline-title">Timeline</h2>
       <Tracks
-        {...{ score, index, last, endBeat, player, readOnly, choose, onKeyDown, describe }}
+        {...{ score, recordings, index, last, endBeat, player, readOnly, choose, onKeyDown, describe }}
         chosen={at}
         {...{ tempo, point }}
         onPoint={setTempoAt}
         onAddTempo={addTempo}
         onDrag={change}
+        onDragRecording={changeRecording}
         onAdd={(p, beat) => {
           if (beat >= last) return;
           // Here and nowhere else, so shorter when the next block is close.
@@ -216,61 +306,67 @@ export function Timeline({
       {point === null ? null : <TempoFields {...{ score, readOnly }} index={point} edits={tempo} />}
       <fieldset className="song-settings" disabled={readOnly}>
         <legend>
-          {part.id}, block {at + 1} of {blocks.length}
+          {part.notes || part.audio ? part.id : `${part.id}, block ${at + 1} of ${blocks.length}`}
         </legend>
-        <NumberField
-          key={`first ${part.id} ${at}`}
-          label="First beat"
-          hint={placeOf(block.from, beatsPerBar)}
-          value={block.from + 1}
-          limit={{
-            min: before + 1,
-            max: Math.max(end, block.from + 1),
-            why: `Use a beat from ${before + 1} to ${end}.`,
-          }}
-          onChange={(beat) => change(index, arrange.resizeBlock(blocks, at, "from", beat - 1, last), at)}
-        />
-        <NumberField
-          key={`last ${part.id} ${at}`}
-          label="Last beat"
-          hint={
-            block.to === null
-              ? "Plays until the song ends."
-              : `Ends before ${placeOf(end, beatsPerBar).toLowerCase()}`
-          }
-          value={end}
-          limit={{
-            min: Math.min(end, block.from + 1),
-            max: after,
-            why: `Use a beat from ${block.from + 1} to ${after}.`,
-          }}
-          onChange={(beat) => change(index, arrange.resizeBlock(blocks, at, "to", beat, last), at)}
-        />
-        <div className="field">
-          <span>Blocks</span>
-          <div className="timeline-actions">
-            <button type="button" onClick={() => add(index, beatsPerBar, block.to ?? last)}>
-              Add a block
-            </button>
-            <button type="button" onClick={() => add(index, end - block.from, block.to ?? last)}>
-              Copy block
-            </button>
-            <button type="button" onClick={() => remove(index, at)}>
-              Remove block
-            </button>
-          </div>
-          <small className="hint">The part starts its phrase again in every block.</small>
-        </div>
+        {part.audio ? (
+          <RecordingFields
+            {...{ score, recordings }}
+            id={part.id}
+            audio={part.audio}
+            onChange={(next) => changeRecording(index, next)}
+          />
+        ) : part.notes ? null : (
+          <>
+            <NumberField
+              key={`first ${part.id} ${at}`}
+              label="First beat"
+              hint={placeOf(block.from, beatsPerBar)}
+              value={block.from + 1}
+              limit={{
+                min: before + 1,
+                max: Math.max(end, block.from + 1),
+                why: `Use a beat from ${before + 1} to ${end}.`,
+              }}
+              onChange={(beat) => change(index, arrange.resizeBlock(blocks, at, "from", beat - 1, last), at)}
+            />
+            <NumberField
+              key={`last ${part.id} ${at}`}
+              label="Last beat"
+              hint={
+                block.to === null
+                  ? "Plays until the song ends."
+                  : `Ends before ${placeOf(end, beatsPerBar).toLowerCase()}`
+              }
+              value={end}
+              limit={{
+                min: Math.min(end, block.from + 1),
+                max: after,
+                why: `Use a beat from ${block.from + 1} to ${after}.`,
+              }}
+              onChange={(beat) => change(index, arrange.resizeBlock(blocks, at, "to", beat, last), at)}
+            />
+            <div className="field">
+              <span>Blocks</span>
+              <div className="timeline-actions">
+                <button type="button" onClick={() => add(index, beatsPerBar, block.to ?? last)}>
+                  Add a block
+                </button>
+                <button type="button" onClick={() => add(index, end - block.from, block.to ?? last)}>
+                  Copy block
+                </button>
+                <button type="button" onClick={() => remove(index, at)}>
+                  Remove block
+                </button>
+              </div>
+              <small className="hint">The part starts its phrase again in every block.</small>
+            </div>
+          </>
+        )}
         <TextField
           key={`name of ${part.id}`}
           label="Part name"
           value={part.id}
-          onChange={(typed) => {
-            const id = typed.trim();
-            const problem = doc.edit((text, score) => renamePart(text, score, index, id));
-            if (!problem) onSelect(id);
-            return problem;
-          }}
+          onChange={(typed) => rename(typed.trim())}
         />
         <div className="field">
           <span>Parts</span>
@@ -278,6 +374,18 @@ export function Timeline({
             <button type="button" onClick={create}>
               Add a part
             </button>
+            {readOnly ? null : (
+              <AddRecording
+                {...{ id: songId, doc }}
+                beatNow={() => {
+                  const { sound } = player;
+                  const beat = sound ? Math.round(beatsOf(sound)(player.position)) : 0;
+                  return beat < last ? beat : 0;
+                }}
+                onAdded={onSelect}
+                onProblem={setRefused}
+              />
+            )}
             <button type="button" onClick={copy}>
               Copy part
             </button>
@@ -286,7 +394,9 @@ export function Timeline({
             </button>
           </div>
           <small className="hint">
-            {only ? "A song needs at least one part." : "A copy plays the same notes until you change it."}
+            {only
+              ? "A song needs at least one part."
+              : `A copy plays the same ${part.audio ? "recording" : "notes"} until you change it.`}
           </small>
         </div>
       </fieldset>
@@ -303,6 +413,7 @@ export function Timeline({
         <p className="muted">
           Left and Right move it by a beat. With Shift they move its end, and with Alt its start. Delete
           removes it. With the mouse, drag the block or its edges, and double-click an empty place to add one.
+          For a recording, the same keys move and cut it.
         </p>
       </details>
       {asking ? (
@@ -314,6 +425,23 @@ export function Timeline({
             setAsking(false);
             drop();
           }}
+        />
+      ) : null}
+      {linked && links ? (
+        <LinkedPart
+          change={linked}
+          onBoth={() => {
+            const { id, to } = linked;
+            return answered(
+              to === null
+                ? perform(() => links.remove(id), next!.id)
+                : perform(() => links.rename(id, to), to),
+            );
+          }}
+          onSong={() =>
+            answered(linked.to === null ? perform(dropFromSong, next!.id) : renameInSong(linked.to))
+          }
+          onKeep={() => setLinked(null)}
         />
       ) : null}
     </section>
@@ -368,10 +496,13 @@ interface Drag {
   /** The blocks and the beat where the drag began. */
   blocks: arrange.Block[];
   beat: number;
+  /** US-66: the recording as it was then. */
+  audio: PartAudio | undefined;
 }
 
 function Tracks({
   score,
+  recordings,
   index,
   chosen,
   last,
@@ -381,6 +512,7 @@ function Tracks({
   choose,
   onKeyDown,
   onDrag,
+  onDragRecording,
   onAdd,
   describe,
   tempo,
@@ -389,6 +521,7 @@ function Tracks({
   onAddTempo,
 }: {
   score: Score;
+  recordings: Recordings;
   index: number;
   /** The chosen block of the chosen part. */
   chosen: number;
@@ -399,6 +532,7 @@ function Tracks({
   choose: (part: number, block: number) => void;
   onKeyDown: (event: KeyboardEvent, part: number, block: number) => void;
   onDrag: (part: number, blocks: arrange.Block[], block: number, drag: string) => void;
+  onDragRecording: (part: number, audio: PartAudio, drag: string) => void;
   onAdd: (part: number, beat: number) => void;
   describe: (id: string, blocks: arrange.Block[], index: number) => string;
   tempo: TempoEdits;
@@ -457,7 +591,7 @@ function Tracks({
   function grab(event: PointerEvent<HTMLButtonElement>, part: number, block: number) {
     if (event.button !== 0) return;
     choose(part, block);
-    if (readOnly) return;
+    if (readOnly || parts[part]!.notes) return;
     const box = event.currentTarget.getBoundingClientRect();
     const handle = Math.min(HANDLE, box.width / 4);
     const edge =
@@ -465,8 +599,9 @@ function Tracks({
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = {
       ...{ name: `block ${++drags}`, part, block, edge },
-      blocks: arrange.blocksOf(parts[part]!),
+      blocks: shownBlocks(parts[part]!, score.tempo, recordings, last),
       beat: beatOf(event),
+      audio: parts[part]!.audio,
     };
   }
   function pull(event: PointerEvent) {
@@ -478,6 +613,19 @@ function Tracks({
     const start = edge === "to" ? (to ?? last) : from;
     // A small move does not pull an edge that lies between two beats.
     const wanted = Math.abs(moved) < 0.5 ? start : start + moved;
+    if (now.audio) {
+      const { audio } = now;
+      const length = lengthOf(audio, recordings);
+      const next =
+        wanted === start
+          ? audio
+          : edge
+            ? trimRecording(audio, edge, wanted, score.tempo, length)
+            : moveRecording(audio, wanted, last);
+      if (JSON.stringify(next) !== JSON.stringify(parts[now.part]!.audio))
+        onDragRecording(now.part, next, now.name);
+      return;
+    }
     const next =
       wanted === start
         ? blocks
@@ -531,7 +679,7 @@ function Tracks({
                 >
                   <strong>{part.id}</strong>
                   <span className="muted">
-                    {part.sound}
+                    {part.audio ? "recording" : part.sound}
                     {part.mute ? " · muted" : ""}
                   </span>
                 </button>
@@ -568,7 +716,7 @@ function Tracks({
               />
             </div>
             {parts.map((part, p) => {
-              const blocks = arrange.blocksOf(part);
+              const blocks = shownBlocks(part, score.tempo, recordings, last);
               return (
                 <div
                   key={part.id}
@@ -590,6 +738,8 @@ function Tracks({
                         className="block"
                         data-testid="block"
                         data-muted={part.mute || undefined}
+                        data-written={part.notes ? "" : undefined}
+                        data-recorded={part.audio ? "" : undefined}
                         aria-label={describe(part.id, blocks, i)}
                         aria-pressed={p === index && i === chosen}
                         style={{ left: block.from * size, width: (to - block.from) * size }}
@@ -609,7 +759,7 @@ function Tracks({
               <div className="track-end" style={{ left: endBeat * size, width: (shown - endBeat) * size }} />
             ) : null}
             <Drawing
-              {...{ view, player, parts, beatsPerBar, shown, size, height, room }}
+              {...{ view, player, parts, recordings, last, beatsPerBar, shown, size, height, room }}
               {...{ tempo: score.tempo, low: range.low, high: range.high }}
             />
             <Marker {...{ view, player, size }} isDragging={() => drag.current !== null || held !== null} />
@@ -625,6 +775,8 @@ function Drawing({
   view,
   player,
   parts,
+  recordings,
+  last,
   beatsPerBar,
   shown,
   size,
@@ -637,6 +789,8 @@ function Drawing({
   view: React.RefObject<HTMLDivElement | null>;
   player: Player;
   parts: Score["parts"];
+  recordings: Recordings;
+  last: number;
   beatsPerBar: number;
   shown: number;
   size: number;
@@ -666,6 +820,19 @@ function Drawing({
       }));
     });
   }, [sound, ids]);
+
+  /** US-66: the loudness of a recording at a beat, with where it lies. */
+  const waves = useMemo(() => {
+    const clock = clockOf(tempo);
+    return parts.flatMap((part, track) => {
+      const info = part.audio && recordings.get(part.audio.src);
+      if (!part.audio || !info || info.problem) return [];
+      const { audio } = part;
+      const start = clock.timeAt(audio.at) - audio.from;
+      const stepAt = (beat: number) => Math.floor((clock.timeAt(beat) - start) * WAVE_RATE);
+      return [{ track, ...spanOf(audio, tempo, info.duration, last), stepAt, wave: info.wave }];
+    });
+  }, [parts, recordings, tempo, last]);
 
   useEffect(() => {
     const [element, scroller] = [canvas.current!, view.current!];
@@ -737,6 +904,22 @@ function Drawing({
         const wide = Math.max(1.5, (note.to - note.from) * size - 1);
         context.fillRect(note.from * size - left, y, wide, 3);
       }
+      context.globalAlpha = 0.7;
+      for (const { track, from, to, stepAt, wave } of waves) {
+        const middle = TOP + track * TRACK + 25;
+        const until = Math.min(room, to * size - left);
+        let step = stepAt((Math.max(0, from * size - left) + left) / size);
+        for (let x = Math.max(0, from * size - left); x < until; x++) {
+          const next = stepAt((x + 1 + left) / size);
+          let loud = 0;
+          // Every value counts, also when many share a pixel.
+          for (let i = Math.max(0, step); i <= Math.max(step, next - 1); i++)
+            loud = Math.max(loud, wave[i] ?? 0);
+          step = next;
+          const tall = Math.max(1, Math.min(1, loud) * (TRACK - 14));
+          context.fillRect(x, middle - tall / 2, 1, tall);
+        }
+      }
       context.globalAlpha = 1;
     };
     const later = () => {
@@ -749,13 +932,14 @@ function Drawing({
       cancelAnimationFrame(frame);
       scroller.removeEventListener("scroll", later);
     };
-  }, [view, notes, beatsPerBar, shown, size, height, room, tempo, low, high]);
+  }, [view, notes, waves, beatsPerBar, shown, size, height, room, tempo, low, high]);
 
   return (
     <canvas
       ref={canvas}
       className="track-drawing"
       data-notes={notes.length}
+      data-waves={waves.length}
       style={{ width: room, height }}
       aria-hidden="true"
     />

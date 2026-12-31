@@ -104,7 +104,7 @@ describe("opening a video", () => {
   it("returns both texts, their fingerprints and the files of the scene", async () => {
     const { open, call } = await setup();
     const { video, scene, song, files, draft } = await open();
-    expect(video).toEqual({ id: ID, path: "clip", title: "My clip", otherScenes: 0, issues: [] });
+    expect(video).toEqual({ id: ID, path: "clip", title: "My clip", otherScenes: [], issues: [] });
     expect(scene).toEqual({ file: "main.scene.yml", text: SCENE, hash: sha(SCENE), issues: [] });
     expect(song).toEqual({ file: "track.score.yml", text: SONG, hash: sha(SONG), issues: [] });
     expect(files).toEqual([
@@ -132,11 +132,23 @@ describe("opening a video", () => {
     expect(opened.scene.issues).toEqual([]);
   });
 
-  it("opens the first of several scenes, and says how many there are", async () => {
+  it("opens the first of several scenes, and tells which parts the others follow", async () => {
     const project =
-      "version: 1\ntitle: Two\nscenes: [main.scene.yml, two.scene.yml]\nscore: track.score.yml\n";
-    const { open } = await setup({ "clip/project.yml": project, "clip/two.scene.yml": SCENE });
-    expect(await open()).toMatchObject({ video: { otherScenes: 1 }, scene: { file: "main.scene.yml" } });
+      "version: 1\ntitle: Two\nscenes: [main.scene.yml, two.scene.yml, odd.scene.yml]\nscore: track.score.yml\n";
+    const { open } = await setup({
+      "clip/project.yml": project,
+      "clip/two.scene.yml": SCENE,
+      "clip/odd.scene.yml": "version: [",
+    });
+    expect(await open()).toMatchObject({
+      video: {
+        otherScenes: [
+          { file: "two.scene.yml", parts: ["lead"] },
+          { file: "odd.scene.yml", parts: null },
+        ],
+      },
+      scene: { file: "main.scene.yml" },
+    });
   });
 
   it("opens the scene when the song is missing or outside the project", async () => {
@@ -173,7 +185,8 @@ describe("opening a video", () => {
 });
 
 describe("the page rules (US-89)", () => {
-  it("allow blob: for pictures and loaded data, and nothing else new", async () => {
+  // US-66: the page looks at the length of a sound file before it reads all of it.
+  it("allow blob: for pictures, loaded data and sound, and nothing else new", async () => {
     const uiDir = await tempDir();
     await write(uiDir, { "index.html": "<p>shell</p>" });
     const app = await makeApp(await tempDir(), [], { uiDir });
@@ -186,7 +199,7 @@ describe("the page rules (US-89)", () => {
       after: "frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     };
     expect(page.headers.get("content-security-policy")).toBe(
-      `${rest.before} ${images} blob: https: http:; ${rest.fonts} ${data} blob:; ${rest.after}`,
+      `${rest.before} ${images} blob: https: http:; ${rest.fonts} ${data} blob:; media-src blob:; ${rest.after}`,
     );
     expect(VERSION_PREVIEW_CSP).toBe(
       `${rest.before} ${images} https: http:; ${rest.fonts} ${data}; ${rest.after}; sandbox`,

@@ -1,5 +1,6 @@
 import { createEngine } from "@flipbook-md/score/browser";
 import wasm from "@flipbook-md/score/engine.wasm?url";
+import { loadFile } from "./audio-files";
 import { createSoundMaker, type SoundRequest } from "./sound";
 
 // The only file of Studio's page that may run WebAssembly: the server gives it its own rules
@@ -16,7 +17,9 @@ const maker = fetch(wasm)
     return response.arrayBuffer();
   })
   .then(createEngine)
-  .then((engine) => createSoundMaker(engine, (answer, transfer) => scope.postMessage(answer, transfer)));
+  .then((engine) =>
+    createSoundMaker(engine, (answer, transfer) => scope.postMessage(answer, transfer), loadFile),
+  );
 
 /** An error inside a promise would not reach the page. Outside of it, it does, as a worker error. */
 const fail = (error: unknown) =>

@@ -8,6 +8,7 @@ import { main as scoreCli } from "@flipbook-md/score/cli";
 import { SongExports } from "../src/server/song-exports.js";
 import { exportEnv, VideoExports } from "../src/server/video-exports.js";
 import type { ExportJob, JobEvent, VideoExportsInfo } from "../src/shared/api.js";
+import { wavFile } from "./support/wav.js";
 import { headers, makeApp, PORT, tempDir } from "./helpers.js";
 
 // US-88: Studio makes the same videos as the CLI, and never leaves half of one behind.
@@ -85,8 +86,11 @@ const reach = (app: { jobs: { get(id: string): ExportJob | null } }, job: string
 
 describe("exporting a video", () => {
   it("makes the same files as the CLI, with the song as it is now", async () => {
-    const song = SONG.replace(/seed: +\d+/, "seed: 4242");
+    // US-66: with a recording.
+    const voice = "  - { id: voice, audio: { src: assets/voice.wav, at: 1 } }\n";
+    const song = `${SONG.replace(/seed: +\d+/, "seed: 4242").trimEnd()}\n${voice}`;
     const { root, begin, events, at, built, info } = await setup({ song });
+    await fs.writeFile(at("assets/voice.wav"), wavFile({ seconds: 1 }));
     const all = await events(await begin());
     expect(all.at(-1)).toMatchObject({
       ...{ type: "done", outputDir: "clip/build" },

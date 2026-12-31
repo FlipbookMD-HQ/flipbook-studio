@@ -301,46 +301,50 @@ test("a color has keyframes too", async ({ page }) => {
   ]);
 });
 
-test("a drag in the picture changes the keyframe at the marker, or adds one", async ({ page }) => {
-  await open(page, SCENE + KEYS);
-  await row(page, "flat").click();
-  const move = page.locator('figure[data-format="16x9"] [data-handle="move"]');
-  const drag = async (x: number, y: number) => {
-    const [box, all] = [(await move.boundingBox())!, (await canvas(page).boundingBox())!];
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 + x * all.width, box.y + box.height / 2 + y * all.height, {
-      steps: 6,
-    });
-    await page.mouse.up();
-  };
-  const problem = page.getByTestId("placing-problem");
-  await drag(0, -0.2);
-  await expect(problem).toContainText("An animation decides where flat is.");
-  await expect(undo(page)).toBeDisabled();
-  await problem.getByRole("button", { name: "Change the keyframe at the marker" }).click();
-  await drag(0, -0.25);
-  await expect(page.getByTestId("lane-position").locator(".key")).toHaveCount(2);
-  await seek(page, 2);
-  await drawnAt(page, 2);
-  await page.waitForTimeout(200);
-  await drag(0, 0.25);
-  await expect(page.getByTestId("lane-position").locator(".key")).toHaveCount(3);
-  const { animations } = await save(page);
-  const [first, middle, last] = animations[0].keys;
-  expect(first.value[0]).toBeCloseTo(0, 1);
-  expect(first.value[1]).toBeCloseTo(0.5, 1);
-  expect(middle.time).toBe(2);
-  // Halfway between the two, and then down again.
-  expect(middle.value[0]).toBeCloseTo(0.2, 1);
-  expect(middle.value[1]).toBeCloseTo(-0.25, 1);
-  expect(last).toEqual({ time: 4, value: [0.4, 0] });
-  expect(await readFile(file, "utf8")).toContain("# start");
-  // One drag is one step.
-  await undo(page).click();
-  await undo(page).click();
-  await expect(undo(page)).toBeDisabled();
-});
+test(
+  "a drag in the picture changes the keyframe at the marker, or adds one",
+  { tag: "@browsers" },
+  async ({ page }) => {
+    await open(page, SCENE + KEYS);
+    await row(page, "flat").click();
+    const move = page.locator('figure[data-format="16x9"] [data-handle="move"]');
+    const drag = async (x: number, y: number) => {
+      const [box, all] = [(await move.boundingBox())!, (await canvas(page).boundingBox())!];
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 + x * all.width, box.y + box.height / 2 + y * all.height, {
+        steps: 6,
+      });
+      await page.mouse.up();
+    };
+    const problem = page.getByTestId("placing-problem");
+    await drag(0, -0.2);
+    await expect(problem).toContainText("An animation decides where flat is.");
+    await expect(undo(page)).toBeDisabled();
+    await problem.getByRole("button", { name: "Change the keyframe at the marker" }).click();
+    await drag(0, -0.25);
+    await expect(page.getByTestId("lane-position").locator(".key")).toHaveCount(2);
+    await seek(page, 2);
+    await drawnAt(page, 2);
+    await page.waitForTimeout(200);
+    await drag(0, 0.25);
+    await expect(page.getByTestId("lane-position").locator(".key")).toHaveCount(3);
+    const { animations } = await save(page);
+    const [first, middle, last] = animations[0].keys;
+    expect(first.value[0]).toBeCloseTo(0, 1);
+    expect(first.value[1]).toBeCloseTo(0.5, 1);
+    expect(middle.time).toBe(2);
+    // Halfway between the two, and then down again.
+    expect(middle.value[0]).toBeCloseTo(0.2, 1);
+    expect(middle.value[1]).toBeCloseTo(-0.25, 1);
+    expect(last).toEqual({ time: 4, value: [0.4, 0] });
+    expect(await readFile(file, "utf8")).toContain("# start");
+    // One drag is one step.
+    await undo(page).click();
+    await undo(page).click();
+    await expect(undo(page)).toBeDisabled();
+  },
+);
 
 test("a new tempo offers to move the keyframes with the beats, as one step", async ({ page }) => {
   await open(page, SCENE + KEYS);

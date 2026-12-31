@@ -16,6 +16,7 @@ import type { Score } from "@flipbook-md/score/browser";
 import {
   type AddVideoFileResponse,
   type CreateVideoRequest,
+  type OtherScene,
   type SaveVideoResponse,
   SONG_MAX_BYTES,
   type SongIssue,
@@ -26,9 +27,12 @@ import {
   type VideoTexts,
 } from "../shared/api.js";
 import { kindOfFile, knownOf, tooLargeFile, trackFile, VIDEO_FILES } from "../shared/video.js";
+import { partUses } from "../shared/scene-parts.js";
 import type { DraftKey } from "./drafts.js";
 import { StudioError } from "./errors.js";
 import { encodeDeckId, resolveInside } from "./paths.js";
+import { safeName, storeAsset } from "./project-files.js";
+import { recordingsOf } from "./recordings.js";
 import { ReplaceConflict, ReplaceFailed, replaceFiles } from "./replace-files.js";
 import { findVideos, invalidSong, PROJECT_FILE, scoreEngine, WRITE_ERRORS } from "./songs.js";
 
@@ -46,7 +50,7 @@ interface OpenVideo {
   /** The project folder, without links. */
   root: string;
   title: string;
-  otherScenes: number;
+  otherScenes: TextFile[];
   issues: SongIssue[];
   scene: TextFile;
   song: TextFile | null;
@@ -83,7 +87,7 @@ async function openVideo({
     throw error;
   }
   const { root, project, issues, scenes } = found;
-  const [scene] = scenes;
+  const [scene, ...more] = scenes;
   if (!scene) {
     const message = "The project has no scene.";
     const none = {
@@ -97,7 +101,7 @@ async function openVideo({
   const inProject = (file: string) => path.relative(root, file).split(path.sep).join("/");
   return {
     ...{ id: encodeDeckId(relative), relative, root, title, issues },
-    otherScenes: scenes.length - 1,
+    otherScenes: more.map((absolute) => ({ absolute, file: inProject(absolute) })),
     scene: { absolute: scene, file: inProject(scene) },
     // Motion has already checked that the song is a file inside the project.
     song: project?.score ? { absolute: await resolveInside(root, project.score), file: project.score } : null,
@@ -159,11 +163,21 @@ async function filesFor(root: string, text: string, hasSong: boolean): Promise<V
   );
 }
 
+/** US-86: the parts that a scene follows. A scene that cannot be read never keeps the first one closed. */
+async function otherScene(from: TextFile): Promise<OtherScene> {
+  const uses = await readText(from, "scene").then(
+    ({ text }) => partUses(text),
+    () => null,
+  );
+  return { file: from.file, parts: uses && [...new Set(uses.map(({ part }) => part))] };
+}
+
 /** Reads both files. A song with a mistake does not keep the scene from being checked. */
 async function readVideo(video: OpenVideo, draft?: string) {
-  const [scene, song] = await Promise.all([
+  const [scene, song, otherScenes] = await Promise.all([
     readText(video.scene, "scene"),
     video.song && readText(video.song, "song"),
+    Promise.all(video.otherScenes.map(otherScene)),
   ]);
   const parsed = song ? (await scoreEngine()).parse(song.text, song.file) : undefined;
   const files = await filesFor(video.root, scene.text, song !== null);
@@ -176,7 +190,7 @@ async function readVideo(video: OpenVideo, draft?: string) {
   const detail: Omit<VideoDetail, "draft"> = {
     video: {
       ...{ id: video.id, path: video.relative, title: video.title },
-      ...{ otherScenes: video.otherScenes, issues: video.issues },
+      ...{ otherScenes, issues: video.issues },
     },
     scene: { ...scene, issues: checked.issues } satisfies VideoText,
     song: song && { ...song, issues: parsed!.issues },
@@ -307,7 +321,11 @@ export async function finishedVideos(root: string, id: string) {
       return 0;
     }
   };
-  const sources = [PROJECT_FILE, video.scene.file, ...(video.song ? [video.song.file] : [])];
+  const song = video.song && (await scoreEngine()).parse((await readText(video.song, "song")).text);
+  const sources = [
+    ...[PROJECT_FILE, video.scene.file, ...(video.song ? [video.song.file] : [])],
+    ...recordingsOf(song?.score),
+  ];
   const newest = Math.max(...(await Promise.all([...sources, ...uses.map(({ src }) => src)].map(changed))));
   const videos: FinishedVideo[] = [];
   for (const format of ["9x16", "16x9"] as const) {
@@ -413,16 +431,6 @@ const TYPES: Record<string, string> = {
   ".wav": "audio/wav",
 };
 
-/** A name that is safe in every system and in a scene. It keeps its ending. */
-function safeName(name: string): string {
-  const { name: stem, ext } = path.posix.parse(name.replaceAll("\\", "/"));
-  const clean = stem
-    .normalize("NFKD")
-    .replace(/[^\w.-]+/g, "-")
-    .replace(/^[-_.]+|[-_.]+$/g, "");
-  return (clean.slice(0, 80) || "file") + ext.toLowerCase();
-}
-
 /** Checks a new file like the command line does, before it reaches the project. */
 async function checkFile(name: string, type: "image" | "character", data: Buffer): Promise<void> {
   const place = await fs.mkdtemp(path.join(os.tmpdir(), "flipbook-file-"));
@@ -464,49 +472,11 @@ export async function addVideoFile(root: string, id: string, file: File): Promis
   await checkFile(name, type, data);
   return inTurn(entry.absolute, async () => {
     const { root: project } = await openVideo(entry);
-    const folder = await resolveInside(project, "assets");
-    let stored: string;
-    try {
-      await fs.mkdir(folder, { recursive: true });
-      stored = await store(folder, name, data);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code && WRITE_ERRORS.has(code))
-        throw new StudioError(500, "WRITE_FAILED", `Could not write ${name}: ${code}.`, { path: name });
-      throw error;
-    }
-    const src = `assets/${stored}`;
+    const src = await storeAsset(project, name, data);
     const version = await versionOf(project, src);
     seen.add(seenKey(project, type, src));
     return { src, file: { ...(await inspectFile(project, { src, type })), version } };
   });
-}
-
-/** Writes a file under a free name, or finds the same one. Returns its name. */
-async function store(folder: string, name: string, data: Buffer): Promise<string> {
-  const { name: stem, ext } = path.parse(name);
-  const others = await fs.readdir(folder);
-  for (let i = 1; ; i++) {
-    const wanted = i === 1 ? name : `${stem}-${i}${ext}`;
-    // Some systems see "Robot.glb" and "robot.glb" as one file.
-    const other = others.find((entry) => entry.toLowerCase() === wanted.toLowerCase());
-    if (other) {
-      const target = path.join(folder, other);
-      const info = await fs.lstat(target);
-      if (info.isFile() && info.size === data.length && data.equals(await fs.readFile(target))) return other;
-      continue;
-    }
-    const target = path.join(folder, wanted);
-    try {
-      await fs.writeFile(target, data, { flag: "wx" });
-      return wanted;
-    } catch (error) {
-      // Another program was faster.
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
-      await fs.rm(target, { force: true });
-      throw error;
-    }
-  }
 }
 
 /**

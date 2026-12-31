@@ -1,10 +1,14 @@
+import { useState, useSyncExternalStore } from "react";
 import type { Part, Score } from "@flipbook-md/score/browser";
 import type { SongEdits } from "./document";
 import { type SongValue, valueAt } from "./edit";
 import { type Change, ChoiceField, NumberField, TextField } from "./fields";
 import { Pattern } from "./Pattern";
+import { writeByHand } from "./notes";
+import { NoteEditor } from "./NoteEditor";
 import { noteName } from "./pitch";
 import type { Player } from "./player";
+import type { SoundClient } from "./sound-client";
 
 type Fields = Record<string, SongValue>;
 type RhythmRule = Part["rhythm"]["rule"];
@@ -62,6 +66,7 @@ export function PartEditor({
   index,
   tried,
   player,
+  client,
   readOnly,
 }: {
   doc: SongEdits;
@@ -71,6 +76,7 @@ export function PartEditor({
   /** Every seed that this part had since the song was opened. */
   tried: readonly number[];
   player: Player;
+  client: SoundClient;
   readOnly: boolean;
 }) {
   const part = score.parts[index]!;
@@ -99,10 +105,34 @@ export function PartEditor({
     changeRule("melody", rule, { ...MELODIES[rule], start });
   }
 
+  if (part.audio) {
+    return (
+      <section className="part-editor" aria-labelledby="part-title" data-testid="part-editor">
+        <h2 id="part-title">{part.id}</h2>
+        <p className="muted">
+          This part plays a recording, so it has no notes, rules or sound to edit. Move and cut it on the
+          timeline, and set its volume and effects in the mixer.
+        </p>
+      </section>
+    );
+  }
+  if (part.notes) {
+    return (
+      <section className="part-editor" aria-labelledby="part-title" data-testid="part-editor">
+        <h2 id="part-title">{part.id}</h2>
+        {readOnly ? (
+          <Pattern player={player} part={part.id} beatsPerBar={score.beatsPerBar} />
+        ) : (
+          <NoteEditor {...{ doc, score, index, player, client }} />
+        )}
+      </section>
+    );
+  }
   return (
     <section className="part-editor" aria-labelledby="part-title" data-testid="part-editor">
       <h2 id="part-title">{part.id}</h2>
       <Pattern player={player} part={part.id} beatsPerBar={score.beatsPerBar} />
+      {readOnly ? null : <WriteByHand {...{ doc, text, index, player, client }} part={part.id} />}
       <fieldset className="song-settings" disabled={readOnly}>
         <legend>Rhythm</legend>
         <ChoiceField
@@ -168,6 +198,51 @@ export function PartEditor({
       </fieldset>
       <Variations doc={doc} score={score} index={index} tried={tried} readOnly={readOnly} />
     </section>
+  );
+}
+
+/** US-64: turns what the rules play into notes that can be changed one by one. */
+function WriteByHand({
+  doc,
+  text,
+  index,
+  part,
+  player,
+  client,
+}: {
+  doc: SongEdits;
+  text: string;
+  index: number;
+  part: string;
+  player: Player;
+  client: SoundClient;
+}) {
+  const [refused, setRefused] = useState<string | null>(null);
+  const sound = useSyncExternalStore(player.subscribe, () => player.sound);
+  // Right after a change, the notes are still those of the song before it.
+  const isReady = client.isNewest(sound, text);
+  return (
+    <div className="field write-notes">
+      <button
+        type="button"
+        disabled={!isReady}
+        onClick={() => {
+          const notes = sound!.notes.filter((note) => note.part === part);
+          setRefused(doc.edit((text) => writeByHand(text, index, notes)));
+        }}
+      >
+        Edit the notes by hand
+      </button>
+      {refused ? (
+        <small className="field-error" role="alert">
+          {refused}
+        </small>
+      ) : (
+        <small className="hint">
+          It sounds the same until you change a note. You can go back to the rules.
+        </small>
+      )}
+    </div>
   );
 }
 

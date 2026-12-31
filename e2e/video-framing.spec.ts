@@ -74,40 +74,42 @@ async function pixels(page: Page, format: Format) {
   ).toString("base64");
 }
 
-test("the camera of one format turns, moves and zooms, and the other picture stays the same", async ({
-  page,
-}) => {
-  await page.locator(".camera-panel").getByRole("button", { name: "Only 9:16" }).click();
-  await expect(camera(page).getByTestId("camera-from")).toContainText("It uses the default one");
-  const [tall, wide] = [await pixels(page, "9x16"), await pixels(page, "16x9")];
-  let last = tall;
-  for (const [tool, x, y] of [
-    ["Turn", 0.3, 0.1],
-    ["Move", 0.2, 0.1],
-    ["Zoom", 0, -0.2],
-  ] as const) {
-    await camera(page).getByRole("button", { name: tool, exact: true }).click();
-    await drag(page, picture(page, "9x16").locator(".camera-tool"), "9x16", x, y);
-    const next = await pixels(page, "9x16");
-    expect(next, tool).not.toBe(last);
-    last = next;
-    expect(await pixels(page, "16x9"), tool).toBe(wide);
-  }
-  await expect(picture(page, "16x9").locator(".camera-tool")).toHaveCount(0);
-  await expect(camera(page).getByTestId("camera-from")).toContainText("a camera of its own");
-  // Each drag is one step.
-  for (let i = 0; i < 3; i++) await undo(page).click();
-  await expect(undo(page)).toBeDisabled();
-  expect(await pixels(page, "9x16")).toBe(tall);
+test(
+  "the camera of one format turns, moves and zooms, and the other picture stays the same",
+  { tag: "@browsers" },
+  async ({ page }) => {
+    await page.locator(".camera-panel").getByRole("button", { name: "Only 9:16" }).click();
+    await expect(camera(page).getByTestId("camera-from")).toContainText("It uses the default one");
+    const [tall, wide] = [await pixels(page, "9x16"), await pixels(page, "16x9")];
+    let last = tall;
+    for (const [tool, x, y] of [
+      ["Turn", 0.3, 0.1],
+      ["Move", 0.2, 0.1],
+      ["Zoom", 0, -0.2],
+    ] as const) {
+      await camera(page).getByRole("button", { name: tool, exact: true }).click();
+      await drag(page, picture(page, "9x16").locator(".camera-tool"), "9x16", x, y);
+      const next = await pixels(page, "9x16");
+      expect(next, tool).not.toBe(last);
+      last = next;
+      expect(await pixels(page, "16x9"), tool).toBe(wide);
+    }
+    await expect(picture(page, "16x9").locator(".camera-tool")).toHaveCount(0);
+    await expect(camera(page).getByTestId("camera-from")).toContainText("a camera of its own");
+    // Each drag is one step.
+    for (let i = 0; i < 3; i++) await undo(page).click();
+    await expect(undo(page)).toBeDisabled();
+    expect(await pixels(page, "9x16")).toBe(tall);
 
-  await picture(page, "9x16").locator(".camera-tool").focus();
-  await page.keyboard.press("ArrowUp");
-  await expect(camera(page).getByTestId("camera-from")).toContainText("a camera of its own");
-  await camera(page).getByRole("button", { name: "Use the camera of 16:9" }).click();
-  await expect(camera(page).getByTestId("camera-from")).toContainText("It uses the one of 16:9");
-  expect(await pixels(page, "9x16")).toBe(tall);
-  expect(await pixels(page, "16x9")).toBe(wide);
-});
+    await picture(page, "9x16").locator(".camera-tool").focus();
+    await page.keyboard.press("ArrowUp");
+    await expect(camera(page).getByTestId("camera-from")).toContainText("a camera of its own");
+    await camera(page).getByRole("button", { name: "Use the camera of 16:9" }).click();
+    await expect(camera(page).getByTestId("camera-from")).toContainText("It uses the one of 16:9");
+    expect(await pixels(page, "9x16")).toBe(tall);
+    expect(await pixels(page, "16x9")).toBe(wide);
+  },
+);
 
 test("an object moves, grows and hides in one format, and returns to the shared values", async ({ page }) => {
   await row(page, "flat").click();

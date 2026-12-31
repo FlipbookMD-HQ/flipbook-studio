@@ -5230,6 +5230,133 @@ a.button.primary:active,
   max-height: 220px;
   overflow: auto;
 }
+/* US-64: the note editor. */
+.write-notes {
+  margin-top: 12px;
+}
+.note-view {
+  position: relative;
+  overflow: auto;
+  height: 380px;
+  margin: 12px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  user-select: none;
+}
+.note-view:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.note-space {
+  position: relative;
+  min-width: 100%;
+  cursor: crosshair;
+}
+.note-ruler {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: 22px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font: 11px/22px var(--sans);
+  cursor: pointer;
+}
+.note-ruler span {
+  position: absolute;
+}
+.note-names {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: 44px;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font: 10px/14px var(--sans);
+  cursor: pointer;
+}
+.note-names span {
+  display: block;
+  height: 14px;
+  padding-left: 6px;
+  opacity: 0.55;
+}
+.note-names span[data-in] {
+  color: var(--text);
+  opacity: 1;
+}
+.note-names span[data-root] {
+  font-weight: 700;
+}
+.note-rows,
+.note-lines {
+  position: absolute;
+  inset: 22px 0 0 44px;
+  pointer-events: none;
+}
+.note-rows div {
+  height: 14px;
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+}
+.note-rows div[data-in] {
+  background: none;
+  box-shadow: inset 0 -1px var(--line);
+}
+.note {
+  position: absolute;
+  height: 13px;
+  border: 1px solid var(--accent-strong);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent-strong) var(--strength), var(--panel));
+  cursor: grab;
+}
+.note::after {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(7px, 33%);
+  cursor: ew-resize;
+  content: "";
+}
+/* Outside the scale: another colour, and another line for those who do not see the colour. */
+.note[data-outside] {
+  border: 1px dashed var(--warn);
+  background: color-mix(in srgb, var(--warn) var(--strength), var(--panel));
+}
+.note[data-chosen] {
+  outline: 2px solid var(--text);
+  z-index: 1;
+}
+.note-cursor {
+  position: absolute;
+  height: 14px;
+  border: 2px solid var(--text);
+  border-radius: 3px;
+  opacity: 0;
+  pointer-events: none;
+}
+.note-view:focus-visible .note-cursor {
+  opacity: 0.7;
+}
+.note-frame {
+  position: absolute;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+.block:not(#_)[data-written] {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--accent-strong) 18%, var(--panel));
+  cursor: pointer;
+}
+.block:not(#_)[data-written]::before,
+.block:not(#_)[data-written]::after {
+  display: none;
+}
 .step-field,
 .seed-field {
   grid-column: 1 / -1;
@@ -5671,4 +5798,8 @@ a.button.primary:active,
 }
 .export-progress progress {
   flex: 1;
+}
+/* US-66: a recording. Its wave is drawn over it. */
+.block:not(#_)[data-recorded] {
+  background: color-mix(in srgb, var(--accent-strong) 22%, var(--panel));
 }

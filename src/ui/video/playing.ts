@@ -53,7 +53,7 @@ export function useVideoSound({
   /** Whether the whole song is played, also when the scene is shorter. */
   whole: boolean;
 }): VideoSound {
-  const sound = useSongPlayer(score ? song : null, score?.parts ?? null);
+  const sound = useSongPlayer(id, score ? song : null, score?.parts ?? null);
   const { player, setSource } = sound;
 
   const file = song === null ? files.find(({ type, problem }) => type === "timing" && !problem) : undefined;
