@@ -6,6 +6,13 @@ import {
   ScoreError,
   type Sound,
 } from "@flipbook-md/score/browser";
+import {
+  type AudioFile,
+  AudioFiles,
+  type LoadFile,
+  type RecordingInfo,
+  RecordingProblem,
+} from "./audio-files";
 import { atMost, measureMix, type Place, placesOf, sidesOf, STEP } from "./mix";
 
 // US-80: turns a song into one sound per part, and makes only the parts that changed.
@@ -16,9 +23,12 @@ import { atMost, measureMix, type Place, placesOf, sidesOf, STEP } from "./mix";
 // start some sections earlier.
 // It runs in sound.worker.ts, because the engine's calls take a while and block.
 
-/** What the page sends. `version` rises with every change to the song. */
+/**
+ * What the page sends. `version` rises with every change to the song. `files` is the address where the
+ * recordings of the project are (US-66).
+ */
 export type SoundRequest =
-  | { type: "load"; version: number; text: string; solo?: readonly string[] }
+  | { type: "load"; version: number; text: string; solo?: readonly string[]; files?: string }
   /** The sections that the page misses, the most urgent first. It replaces an earlier wish. */
   | { type: "want"; sections: Wanted[] }
   | ({ type: "note"; id: number } & NoteRequest);
@@ -114,6 +124,8 @@ export type SoundAnswer =
   /** `complete` means that nothing gets better any more. */
   | { type: "measured"; version: number; level: Level; energy: Energy; complete: boolean }
   | { type: "problem"; version: number; issues: Issue[] }
+  /** US-66: a recording was read, or cannot be. */
+  | ({ type: "recording" } & RecordingInfo)
   | ({ type: "note"; id: number } & NoteAnswer);
 
 type Post = (answer: SoundAnswer, transfer?: Transferable[]) => void;
@@ -151,6 +163,7 @@ function tryNote(
 ): NoteAnswer {
   try {
     const part = { ...score.parts[0]!, sound: name };
+    delete part.audio;
     const samples = engine.renderNote({ ...score, sounds: { [name]: sound }, parts: [part] }, name, {
       pitch,
       velocity,
@@ -164,6 +177,16 @@ function tryNote(
     return { samples: null, issues: error.issues };
   }
 }
+
+/** US-66: a piece of a recording is not here yet. The work goes on when it is. */
+class Waiting {
+  constructor(readonly ready: Promise<void>) {}
+}
+/** Milliseconds between two signs that a slow file is not a stuck engine. */
+const STILL_HERE_MS = 2_000;
+/** Pieces of recordings that are kept. Each is a section long at most. */
+const KEEP_READ = 4;
+const addressOf = (files: string, src: string) => files + src.split("/").map(encodeURIComponent).join("/");
 
 /** Damaged audio could be very loud, so it must never reach the speakers. */
 function isDamaged(samples: Float32Array): boolean {
@@ -301,7 +324,11 @@ function relative(power: Float64Array): Float64Array {
 }
 
 /** Answers the page's requests. */
-export function createSoundMaker(engine: Engine, post: Post): (request: SoundRequest) => Promise<void> {
+export function createSoundMaker(
+  engine: Engine,
+  post: Post,
+  loadFile: LoadFile,
+): (request: SoundRequest) => Promise<void> {
   // The page may still have pieces from a worker that stopped, so names must not repeat.
   const here = Math.random().toString(36).slice(2);
   let lastPiece = 0;
@@ -312,6 +339,10 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
   const made = new Map<string, Float32Array<ArrayBuffer>>();
   /** US-84: sections of parts without their effects, by the key of that sound and index. */
   const plain = new Map<string, Float32Array<ArrayBuffer>>();
+  /** US-66: the recordings, and the pieces of them that were read last. */
+  let files = "";
+  const audio = new AudioFiles(loadFile, (info) => post({ type: "recording", ...info }));
+  const read = new Map<string, Float32Array<ArrayBuffer>>();
   /** The section that is being measured. */
   let measuring = { index: -1, made: new Map<string, Float32Array<ArrayBuffer>>() };
   let song: Song | null = null;
@@ -333,6 +364,9 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
     if (!parsed.score) return post({ type: "problem", version, issues: parsed.issues });
     const { score } = parsed;
     const { duration } = score;
+    // All at once, so that the page can draw them. What goes wrong is told where it is played.
+    for (const { audio: own } of score.parts)
+      if (own) audio.open(addressOf(files, own.src), own.src).catch(() => {});
     // Checks the song as a whole: together, its parts may be too much work.
     const { notes, beatTimes, endBeat } = engine.plan(score);
     const steps = Math.ceil(Math.round(duration * RATE) / STEP);
@@ -386,8 +420,46 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
     };
   }
 
-  const render = (score: Score, part: string, index: number) =>
-    engine.renderSection(score, part, index * SECTION, (index + 1) * SECTION);
+  const render = (score: Score, part: string, index: number) => {
+    const [from, to] = [index * SECTION, (index + 1) * SECTION];
+    return engine.renderSection(score, part, from, to, recorded(score, part, from, to));
+  };
+
+  /** US-66: the samples of a recording that a section needs. Throws Waiting until they are here. */
+  function recorded(score: Score, id: string, from: number, to: number) {
+    const src = score.parts.find((part) => part.id === id)!.audio?.src;
+    if (src === undefined) return undefined;
+    const range = engine.audioRange(score, id, from, to);
+    if (range.from >= range.to) return new Float32Array();
+    const key = JSON.stringify([src, range.from, range.to]);
+    const known = read.get(key);
+    if (known) return known;
+    const keep = (samples: Float32Array<ArrayBuffer>) => void remember(read, key, KEEP_READ, () => samples);
+    const problem = (error: unknown) => {
+      if (!(error instanceof RecordingProblem)) throw error;
+      const { message, hint } = error.problem;
+      throw new ScoreError([{ code: "AUDIO_INVALID", message: `${src}: ${message}`, hint }]);
+    };
+    const get = (file: AudioFile) => file.read(range.from, range.to);
+    throw new Waiting(audio.open(addressOf(files, src), src).then(get).then(keep).catch(problem));
+  }
+
+  /** The page thinks that a worker without a sign for long is stuck. */
+  async function wait({ ready }: Waiting) {
+    const now = song!;
+    const sign = setInterval(
+      () => post({ type: "making", version: latest, part: now.pieces[0]!.part }),
+      STILL_HERE_MS,
+    );
+    try {
+      await ready;
+    } catch (error) {
+      // A newer song may not need the file any more.
+      if (song === now) throw error;
+    } finally {
+      clearInterval(sign);
+    }
+  }
 
   /** The first section to play through the effects, so that they sound right in this one. */
   function startOf(piece: Piece, index: number): number {
@@ -549,7 +621,12 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
       await otherMessages();
       if (!song) return;
       try {
-        if (!step()) return;
+        try {
+          if (!step()) return;
+        } catch (error) {
+          if (!(error instanceof Waiting)) throw error;
+          await wait(error);
+        }
       } catch (error) {
         if (!(error instanceof ScoreError)) throw error;
         // The page goes back to an earlier version, and asks for what it needs of that one.
@@ -581,6 +658,7 @@ export function createSoundMaker(engine: Engine, post: Post): (request: SoundReq
     await otherMessages();
     if (request.version !== latest) return;
     try {
+      files = request.files ?? "";
       load(request.version, request.text, request.solo ?? []);
     } catch (error) {
       if (!(error instanceof ScoreError)) throw error;

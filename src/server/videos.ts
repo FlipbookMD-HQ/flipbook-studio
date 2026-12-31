@@ -31,6 +31,8 @@ import { partUses } from "../shared/scene-parts.js";
 import type { DraftKey } from "./drafts.js";
 import { StudioError } from "./errors.js";
 import { encodeDeckId, resolveInside } from "./paths.js";
+import { safeName, storeAsset } from "./project-files.js";
+import { recordingsOf } from "./recordings.js";
 import { ReplaceConflict, ReplaceFailed, replaceFiles } from "./replace-files.js";
 import { findVideos, invalidSong, PROJECT_FILE, scoreEngine, WRITE_ERRORS } from "./songs.js";
 
@@ -319,7 +321,11 @@ export async function finishedVideos(root: string, id: string) {
       return 0;
     }
   };
-  const sources = [PROJECT_FILE, video.scene.file, ...(video.song ? [video.song.file] : [])];
+  const song = video.song && (await scoreEngine()).parse((await readText(video.song, "song")).text);
+  const sources = [
+    ...[PROJECT_FILE, video.scene.file, ...(video.song ? [video.song.file] : [])],
+    ...recordingsOf(song?.score),
+  ];
   const newest = Math.max(...(await Promise.all([...sources, ...uses.map(({ src }) => src)].map(changed))));
   const videos: FinishedVideo[] = [];
   for (const format of ["9x16", "16x9"] as const) {
@@ -425,16 +431,6 @@ const TYPES: Record<string, string> = {
   ".wav": "audio/wav",
 };
 
-/** A name that is safe in every system and in a scene. It keeps its ending. */
-function safeName(name: string): string {
-  const { name: stem, ext } = path.posix.parse(name.replaceAll("\\", "/"));
-  const clean = stem
-    .normalize("NFKD")
-    .replace(/[^\w.-]+/g, "-")
-    .replace(/^[-_.]+|[-_.]+$/g, "");
-  return (clean.slice(0, 80) || "file") + ext.toLowerCase();
-}
-
 /** Checks a new file like the command line does, before it reaches the project. */
 async function checkFile(name: string, type: "image" | "character", data: Buffer): Promise<void> {
   const place = await fs.mkdtemp(path.join(os.tmpdir(), "flipbook-file-"));
@@ -476,49 +472,11 @@ export async function addVideoFile(root: string, id: string, file: File): Promis
   await checkFile(name, type, data);
   return inTurn(entry.absolute, async () => {
     const { root: project } = await openVideo(entry);
-    const folder = await resolveInside(project, "assets");
-    let stored: string;
-    try {
-      await fs.mkdir(folder, { recursive: true });
-      stored = await store(folder, name, data);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code && WRITE_ERRORS.has(code))
-        throw new StudioError(500, "WRITE_FAILED", `Could not write ${name}: ${code}.`, { path: name });
-      throw error;
-    }
-    const src = `assets/${stored}`;
+    const src = await storeAsset(project, name, data);
     const version = await versionOf(project, src);
     seen.add(seenKey(project, type, src));
     return { src, file: { ...(await inspectFile(project, { src, type })), version } };
   });
-}
-
-/** Writes a file under a free name, or finds the same one. Returns its name. */
-async function store(folder: string, name: string, data: Buffer): Promise<string> {
-  const { name: stem, ext } = path.parse(name);
-  const others = await fs.readdir(folder);
-  for (let i = 1; ; i++) {
-    const wanted = i === 1 ? name : `${stem}-${i}${ext}`;
-    // Some systems see "Robot.glb" and "robot.glb" as one file.
-    const other = others.find((entry) => entry.toLowerCase() === wanted.toLowerCase());
-    if (other) {
-      const target = path.join(folder, other);
-      const info = await fs.lstat(target);
-      if (info.isFile() && info.size === data.length && data.equals(await fs.readFile(target))) return other;
-      continue;
-    }
-    const target = path.join(folder, wanted);
-    try {
-      await fs.writeFile(target, data, { flag: "wx" });
-      return wanted;
-    } catch (error) {
-      // Another program was faster.
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
-      await fs.rm(target, { force: true });
-      throw error;
-    }
-  }
 }
 
 /**

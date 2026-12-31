@@ -156,7 +156,7 @@ function SongEditor({ detail, restored }: { detail: SongDetail; restored: string
   const latest = useCallback(() => doc.getState().text, [doc]);
   useEditing({ text, latest, saver, settleRef, readOnly, undo, redo });
   const [exporting, setExporting] = useState(false);
-  const sound = useSongPlayer(text, score.parts);
+  const sound = useSongPlayer(song.id, text, score.parts);
 
   return (
     <Shell

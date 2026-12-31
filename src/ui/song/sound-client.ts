@@ -1,4 +1,5 @@
 import type { SongIssue } from "../../shared/api";
+import type { RecordingInfo } from "./audio-files";
 import type {
   Energy,
   Level,
@@ -41,6 +42,8 @@ export interface SoundListener {
   problem(issues: SongIssue[], version: number): void;
   /** The newest text can be played, as far as is known. */
   fine?(): void;
+  /** US-66: a recording was read, or cannot be. */
+  recording?(info: RecordingInfo): void;
 }
 
 /**
@@ -64,6 +67,8 @@ export class SoundClient {
   constructor(
     private readonly on: SoundListener,
     private readonly startWorker = start,
+    /** US-66: where the recordings of the project are. */
+    private readonly files = "",
   ) {}
 
   /** `solo` names the parts that are heard alone, so that their level is measured too. */
@@ -89,7 +94,12 @@ export class SoundClient {
     this.#version++;
     this.#text = song;
     this.#wait();
-    this.#worker.postMessage({ type: "load", version: this.#version, ...song });
+    this.#worker.postMessage({
+      type: "load",
+      version: this.#version,
+      ...song,
+      ...(this.files ? { files: this.files } : {}),
+    });
   }
 
   /** US-63: makes one note. A worker that stops meanwhile gives neither samples nor issues. */
@@ -142,6 +152,8 @@ export class SoundClient {
       this.#notes.delete(answer.id);
       return;
     }
+    // It says nothing about the work on the song.
+    if (answer.type === "recording") return this.on.recording?.(answer);
     if (answer.type === "making") {
       this.#part = answer.part;
       return this.#wait();

@@ -105,6 +105,17 @@ export function PartEditor({
     changeRule("melody", rule, { ...MELODIES[rule], start });
   }
 
+  if (part.audio) {
+    return (
+      <section className="part-editor" aria-labelledby="part-title" data-testid="part-editor">
+        <h2 id="part-title">{part.id}</h2>
+        <p className="muted">
+          This part plays a recording, so it has no notes, rules or sound to edit. Move and cut it on the
+          timeline, and set its volume and effects in the mixer.
+        </p>
+      </section>
+    );
+  }
   if (part.notes) {
     return (
       <section className="part-editor" aria-labelledby="part-title" data-testid="part-editor">

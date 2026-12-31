@@ -136,13 +136,16 @@ export function invalidSong(issues: readonly SongIssue[]): StudioError {
 }
 
 /** The song file. Throws SONG_INVALID when the project does not lead to one. */
-async function songFile(root: string, song: SongEntry): Promise<{ absolute: string; relative: string }> {
+async function songFile(
+  root: string,
+  song: SongEntry,
+): Promise<{ absolute: string; relative: string; project: string }> {
   try {
-    const { absolute } = await findScore(song.absolute);
+    const { absolute, root: project } = await findScore(song.absolute);
     const realRoot = await fs.realpath(root);
     // Score keeps the file inside its project. This keeps it inside the workspace too.
     const relative = path.relative(realRoot, absolute).split(path.sep).join("/");
-    return { absolute: await resolveInside(realRoot, relative), relative };
+    return { absolute: await resolveInside(realRoot, relative), relative, project };
   } catch (error) {
     if (error instanceof ScoreError) throw invalidSong(error.issues);
     throw error;
@@ -200,6 +203,8 @@ export async function readSong(root: string, id: string) {
     title,
     video,
     file: file.relative,
+    /** The folder that the song names its recordings from. */
+    project: file.project,
     text,
     hash: hashBytes(bytes),
     score,

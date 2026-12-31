@@ -188,6 +188,8 @@ function AnimationCard({
   const part = "part" in animation ? animation.part : undefined;
   const others: readonly (readonly [string, string])[] = (parts ?? []).map((id) => [id, id]);
   const event = animation.source === "note" ? "note" : "beat";
+  // US-66: they have a loudness, but no notes.
+  const recorded = track?.energy.filter((id) => !track.notes.includes(id)) ?? [];
   return (
     <fieldset className="animation-card" data-testid="animation">
       <legend>{GOAL_NAMES[goal]}</legend>
@@ -210,6 +212,12 @@ function AnimationCard({
             ]}
             onChange={(part) => set("part", part || undefined)}
           />
+        ) : null}
+        {animation.source === "note" && recorded.length ? (
+          <small className="hint">
+            {recorded.join(", ")} {recorded.length === 1 ? "is a recording" : "are recordings"} without notes.
+            To follow {recorded.length === 1 ? "it" : "them"}, choose {SOURCE_NAMES.energy.toLowerCase()}.
+          </small>
         ) : null}
         {"clip" in animation ? (
           <ChoiceField

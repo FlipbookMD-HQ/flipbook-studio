@@ -18,6 +18,8 @@ export function addPart(text: string, score: Score, id: string): string {
 function rename(text: string, index: number, to: string): string {
   const { id, seedName } = valueAt(text, ["parts", index]) as { id: string; seedName?: string };
   const next = setInSong(text, ["parts", index, "id"], to);
+  // A recording has no random notes.
+  if ("audio" in (valueAt(text, ["parts", index]) as object)) return next;
   if (seedName === undefined) return setInSong(next, ["parts", index, "seedName"], id);
   return seedName === to ? removeFromSong(next, ["parts", index, "seedName"]) : next;
 }

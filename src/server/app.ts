@@ -137,6 +137,8 @@ import {
 import { clearKept, keepFolder, sendVideo, videosToSend } from "./send-video.js";
 import { SongExports } from "./song-exports.js";
 import { VideoExports } from "./video-exports.js";
+import { addRecording, allowRecordings, recordingFile } from "./recordings.js";
+import { isRecording } from "../shared/recording.js";
 import { checkSize, createWorkspaceSong, draftKey, findSong, saveSong, songDetail } from "./songs.js";
 import { importSource } from "./import.js";
 import { SourceStore } from "./sources.js";
@@ -169,9 +171,10 @@ const SOURCE_SWEEP_MS = 5 * 60 * 1000;
 
 const pageRules = (blob: "" | " blob:") =>
   `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:${blob} https: http:; ` +
-  `font-src 'self' data: https: http:; connect-src 'self'${blob}; ` +
+  `font-src 'self' data: https: http:; connect-src 'self'${blob}; ${blob ? "media-src blob:; " : ""}` +
   "frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
-/** US-89 (D92): the pictures inside a character reach the preview of a scene as `blob:`. */
+/** US-89 (D92): the pictures inside a character reach the preview of a scene as `blob:`. US-66: the page
+ * also looks at the length of a recording before it is stored. */
 export const UI_CSP = pageRules(" blob:");
 /** US-80 (D83): only the sound worker may run WebAssembly, and it can load nothing from other sites. */
 export const SOUND_WORKER_CSP =
@@ -450,22 +453,30 @@ export function createApp(options: AppOptions) {
     throw new StudioError(403, "FORBIDDEN_ORIGIN", "Preview files are read-only.");
   });
 
+  /** Without a song, a scene can still use the WAV file beside its timing file. */
+  const isRecordingOfSong = async (id: string, src: string) =>
+    isRecording(src) && (await findSong(options.workspace, id).then(Boolean, () => false));
+  // US-66: also the recordings of a song.
   // US-87: pictures and characters of a video, and its exported track (US-89). The same rules as for deck files, but only for files
   // that the scene uses.
-  app.get("/api/videos/:id/files/*", async (c) => {
-    const id = c.req.param("id");
+  app.on("GET", ["/api/videos/:id/files/*", "/api/songs/:id/files/*"], async (c) => {
+    const id = c.req.param("id")!;
     if (mode === "team") {
       await authenticateTeamRequest(c, true);
       await requireDeckAccess(c, id);
     }
-    const raw = new URL(c.req.url).pathname.slice(`/api/videos/${id}/files/`.length);
+    const raw = new URL(c.req.url).pathname.replace(/^\/api\/(?:videos|songs)\/[^/]+\/files\//, "");
     let src: string;
     try {
       src = decodeURIComponent(raw);
     } catch {
       throw new StudioError(404, "ASSET_NOT_FOUND", "This video uses no such file.");
     }
-    const { absolute, type } = await videoFile(options.workspace, id, src);
+    const isSong = c.req.path.startsWith("/api/songs/");
+    const { absolute, type } =
+      isSong || (await isRecordingOfSong(id, src))
+        ? { absolute: await recordingFile(options.workspace, id, src), type: "audio/wav" }
+        : await videoFile(options.workspace, id, src);
     return new Response(await fs.readFile(absolute), {
       headers: {
         "Content-Type": type,
@@ -725,12 +736,12 @@ export function createApp(options: AppOptions) {
       throw new StudioError(
         413,
         "ASSET_TOO_LARGE",
-        `A picture can have at most ${image.limit} MB, and a character ${character.limit} MB. This file has more.`,
+        `A picture can have at most ${image.limit} MB, and a character or a recording ${character.limit} MB. This file has more.`,
       );
     },
   });
   api.use("*", (c, next) => {
-    if (c.req.method === "POST" && /^\/api\/videos\/[^/]+\/files$/.test(c.req.path))
+    if (c.req.method === "POST" && /^\/api\/(?:videos|songs)\/[^/]+\/files$/.test(c.req.path))
       return videoFileBodies(c, next);
     if (c.req.method === "POST" && /^\/api\/decks\/[^/]+\/assets$/.test(c.req.path))
       return uploadBodies(c, next);
@@ -1054,6 +1065,7 @@ export function createApp(options: AppOptions) {
       await songDrafts.remove(key);
       draft = null;
     }
+    if (draft) await allowRecordings(options.workspace, id, draft.text);
     return c.json({ ...detail, draft });
   });
   api.put("/songs/:id", requireEditor, async (c) => {
@@ -1112,6 +1124,7 @@ export function createApp(options: AppOptions) {
     // Only what was not saved after all.
     const scene = kept.texts.scene?.text === detail.scene.text ? null : kept.texts.scene;
     const song = kept.texts.song?.text === detail.song?.text ? null : kept.texts.song;
+    if (song) await allowRecordings(options.workspace, id, song.text);
     if (!scene && !song) await videoDrafts.remove(key);
     return c.json({ ...detail, draft: scene || song ? { scene, song, savedAt: kept.savedAt } : null });
   });
@@ -1125,9 +1138,8 @@ export function createApp(options: AppOptions) {
     await videoDrafts.remove(key).catch(() => {});
     return c.json(hashes);
   });
-  api.post("/videos/:id/files", requireEditor, async (c) => {
-    const id = c.req.param("id")!;
-    await requireDeckAccess(c, id);
+  /** The file of a form. */
+  const sentFile = async (c: Context<Env>) => {
     const unread = () =>
       new StudioError(422, "VALIDATION_FAILED", "Send the file as a multipart field named file.", {
         details: { field: "file" },
@@ -1137,7 +1149,19 @@ export function createApp(options: AppOptions) {
     });
     const file = form.get("file");
     if (!(file instanceof File)) throw unread();
+    return file;
+  };
+  api.post("/videos/:id/files", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    const file = await sentFile(c);
+    if (isRecording(file.name)) return c.json(await addRecording(options.workspace, id, file), 201);
     return c.json(await addVideoFile(options.workspace, id, file), 201);
+  });
+  api.post("/songs/:id/files", requireEditor, async (c) => {
+    const id = c.req.param("id")!;
+    await requireDeckAccess(c, id);
+    return c.json(await addRecording(options.workspace, id, await sentFile(c)), 201);
   });
   api.put("/videos/:id/draft", requireEditor, async (c) => {
     const id = c.req.param("id")!;

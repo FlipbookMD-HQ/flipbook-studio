@@ -7,6 +7,7 @@ import {
   type CreateSongRequest,
   SaveSongResponseSchema,
   SongDetailSchema,
+  AddRecordingResponseSchema,
   AddVideoFileResponseSchema,
   SaveVideoResponseSchema,
   type ExportVideoRequest,
@@ -298,6 +299,14 @@ export const addVideoFile = (id: string, file: File) => {
   const form = new FormData();
   form.append("file", file);
   return songFetch(`${videoUrl(id)}/files`, AddVideoFileResponseSchema, { method: "POST", body: form });
+};
+/** US-66: a recording of a song, also when the song belongs to a video. */
+export const songFilesUrl = (id: string) => `${songUrl(id)}/files/`;
+/** US-66: stores a WAV file in the project, so that the song can play it. */
+export const addRecording = (id: string, file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return songFetch(`${songUrl(id)}/files`, AddRecordingResponseSchema, { method: "POST", body: form });
 };
 /** US-88: starts an export of the saved versions. `followJob` tells how it goes. */
 export const exportVideo = (id: string, request: ExportVideoRequest) =>

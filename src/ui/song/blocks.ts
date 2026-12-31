@@ -19,8 +19,12 @@ export const lastBeat = (endBeat: number) => Math.max(1, Math.ceil(endBeat - 1e-
 export const guessEnd = ({ tempo, duration }: Score): number => clockOf(tempo).beatAt(duration);
 
 /** Written notes (US-64) have their own places, so such a part always plays the whole song. */
-export const blocksOf = ({ from, to, blocks, notes }: Part): Block[] =>
-  notes ? [{ from: 0, to: null }] : (blocks ?? [{ from, to: to ?? null }]);
+export const blocksOf = ({ from, to, blocks, notes, audio }: Part): Block[] => {
+  if (notes) return [{ from: 0, to: null }];
+  // US-66: how long a recording is, only its file says. See recording.ts.
+  if (audio) return [{ from: audio.at, to: null }];
+  return blocks ?? [{ from, to: to ?? null }];
+};
 
 /** How many blocks reach past the end of the song, or start after it. */
 export const blocksPast = (parts: readonly Part[], endBeat: number): number =>

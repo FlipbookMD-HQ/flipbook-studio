@@ -219,6 +219,10 @@ export type VideoFile = z.infer<typeof VideoFileSchema>;
 export const AddVideoFileResponseSchema = z.object({ src: z.string(), file: VideoFileSchema });
 export type AddVideoFileResponse = z.infer<typeof AddVideoFileResponseSchema>;
 
+/** US-66: POST /api/songs/:id/files, and for a video when the file is a recording. */
+export const AddRecordingResponseSchema = z.object({ src: z.string() });
+export type AddRecordingResponse = z.infer<typeof AddRecordingResponseSchema>;
+
 /** The scene or the song of a video, as it is on disk. */
 export const VideoTextSchema = z.object({
   /** Inside the project. */
